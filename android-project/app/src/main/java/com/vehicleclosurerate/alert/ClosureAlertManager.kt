@@ -31,6 +31,7 @@ class ClosureAlertManager(context: Context) {
     private val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
     private val audioExecutor: ScheduledExecutorService = Executors.newSingleThreadScheduledExecutor()
     private val isPlaying = AtomicBoolean(false)
+    private val isReleased = AtomicBoolean(false)
 
     private var toneGenerator: ToneGenerator? = try {
         ToneGenerator(AudioManager.STREAM_ALARM, 100)
@@ -51,6 +52,7 @@ class ClosureAlertManager(context: Context) {
 
     private val standardAlarmPcm: ShortArray = synthesizeCollisionSirenPcm(pulseCount = 3)
     private val immediateDangerPcm: ShortArray = synthesizeCollisionSirenPcm(pulseCount = 5)
+    private val brakeBeepPcm: ShortArray = synthesizeDoubleBrakeBeepPcm()
 
     @Volatile
     var isMuted: Boolean = false
@@ -83,6 +85,63 @@ class ClosureAlertManager(context: Context) {
         }
     }
 
+    /**
+     * Plays two fast, crisp 95 ms alert beeps (55 ms gap) when the lead vehicle activates
+     * its brake lights, giving unmistakable early warning independent of the closure siren.
+     */
+    fun triggerBrakeLightBeep() {
+        if (isMuted || isReleased.get() || audioExecutor.isShutdown) return
+        if (!isPlaying.compareAndSet(false, true)) return
+
+        try {
+            audioExecutor.execute {
+            val focusRequest = requestDuckingFocus()
+            var track: AudioTrack? = null
+            try {
+                val sampleRate = 44100
+                val attrs = AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_ALARM)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                    .build()
+                val format = AudioFormat.Builder()
+                    .setSampleRate(sampleRate)
+                    .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                    .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                    .build()
+
+                track = AudioTrack.Builder()
+                    .setAudioAttributes(attrs)
+                    .setAudioFormat(format)
+                    .setTransferMode(AudioTrack.MODE_STATIC)
+                    .setBufferSizeInBytes(brakeBeepPcm.size * 2)
+                    .build()
+
+                track.write(brakeBeepPcm, 0, brakeBeepPcm.size)
+                track.setVolume(0.92f)
+                track.play()
+                Thread.sleep(275L)
+            } catch (_: Throwable) {
+                try {
+                    toneGenerator?.startTone(ToneGenerator.TONE_PROP_BEEP, 90)
+                    Thread.sleep(145L)
+                    toneGenerator?.startTone(ToneGenerator.TONE_PROP_BEEP, 90)
+                } catch (_: Throwable) {
+                }
+            } finally {
+                try {
+                    track?.stop()
+                    track?.release()
+                } catch (_: Throwable) {
+                }
+                abandonFocus(focusRequest)
+                isPlaying.set(false)
+            }
+        }
+        } catch (_: Throwable) {
+            isPlaying.set(false)
+        }
+    }
+
     fun triggerTestAlarm() {
         playAlarmBurst(isImmediateDanger = true)
         if (isVibrationEnabled) {
@@ -109,11 +168,13 @@ class ClosureAlertManager(context: Context) {
     }
 
     private fun playAlarmBurst(isImmediateDanger: Boolean) {
+        if (isReleased.get() || audioExecutor.isShutdown) return
         if (!isPlaying.compareAndSet(false, true)) {
             return
         }
 
-        audioExecutor.execute {
+        try {
+            audioExecutor.execute {
             val previousVolume = boostAlarmStreamIfPermitted(isImmediateDanger)
             val focusRequest = requestDuckingFocus()
             var track: AudioTrack? = null
@@ -167,6 +228,9 @@ class ClosureAlertManager(context: Context) {
                 restoreAlarmStreamVolume(previousVolume)
                 isPlaying.set(false)
             }
+        }
+        } catch (_: Throwable) {
+            isPlaying.set(false)
         }
     }
 
@@ -268,7 +332,34 @@ class ClosureAlertManager(context: Context) {
         return out
     }
 
+    private fun synthesizeDoubleBrakeBeepPcm(): ShortArray {
+        val sampleRate = 44100
+        val pulseSamples = (sampleRate * 0.095).toInt()
+        val gapSamples = (sampleRate * 0.055).toInt()
+        val stride = pulseSamples + gapSamples
+        val totalSamples = pulseSamples * 2 + gapSamples
+        val out = ShortArray(totalSamples)
+        val ramp = (sampleRate * 0.006).toInt().coerceAtLeast(1)
+        val freq = 1046.5 // Clean C6 chime distinct from collision siren
+
+        for (p in 0 until 2) {
+            val baseIdx = p * stride
+            for (i in 0 until pulseSamples) {
+                val t = i.toDouble() / sampleRate
+                val tone = 0.78 * sin(2.0 * PI * freq * t) + 0.22 * sin(2.0 * PI * freq * 2.0 * t)
+                val env = when {
+                    i < ramp -> i.toDouble() / ramp
+                    i > pulseSamples - ramp -> (pulseSamples - i).toDouble() / ramp
+                    else -> 1.0
+                }
+                out[baseIdx + i] = (tone * env * Short.MAX_VALUE * 0.92).toInt().toShort()
+            }
+        }
+        return out
+    }
+
     fun release() {
+        isReleased.set(true)
         audioExecutor.shutdownNow()
         try {
             audioExecutor.awaitTermination(150, TimeUnit.MILLISECONDS)

@@ -95,12 +95,15 @@ class CorridorClosureTrackerTest {
             )
         )
 
-        // Enter Rung 2 at t = 0
+        // Enter Rung 2 at t = 0 and remain continuously tracked on Rung 2 past 3.0s
         tracker.processFrame(listOf(detectionAt(0.50f, 0.12f)), 0L)
-        // Linger on Rung 2 for 3.2s -> stale timer clears
-        tracker.processFrame(listOf(detectionAt(0.50f, 0.13f)), 3_200_000_000L)
+        tracker.processFrame(listOf(detectionAt(0.50f, 0.122f)), 1_000_000_000L)
+        tracker.processFrame(listOf(detectionAt(0.50f, 0.125f)), 2_000_000_000L)
+        tracker.processFrame(listOf(detectionAt(0.50f, 0.128f)), 2_600_000_000L)
+        // Past 3.0s -> stale timer clears to null
+        tracker.processFrame(listOf(detectionAt(0.50f, 0.13f)), 3_150_000_000L)
         // Cross slightly into Rung 3 0.1s later -> must NOT falsely alarm
-        val snap = tracker.processFrame(listOf(detectionAt(0.50f, 0.17f)), 3_300_000_000L)
+        val snap = tracker.processFrame(listOf(detectionAt(0.50f, 0.17f)), 3_250_000_000L)
 
         assertFalse(snap.isAlarmActive)
         assertNull(snap.newlyTriggeredAlert)
@@ -118,5 +121,89 @@ class CorridorClosureTrackerTest {
 
         assertNotNull(captured)
         assertEquals(0.42f, captured!!, 0.01f)
+    }
+
+    @Test
+    fun leavingCorridorResetsActiveRungTimer() {
+        val tracker = CorridorClosureTracker(
+            ClosureTrackerConfig(corridorHalfWidth = 0.16f, speedThresholdSec = 0.60f, emaAlpha = 1.0f, minDebounceFrames = 1)
+        )
+        // Track enters Rung 2 inside corridor at t = 0
+        tracker.processFrame(listOf(detectionAt(0.50f, 0.11f)), 0L)
+        // Drifts outside corridor boundary (0.50 + 0.16 = 0.66) over two frames
+        tracker.processFrame(listOf(detectionAt(0.61f, 0.12f)), 70_000_000L)
+        val outSnap = tracker.processFrame(listOf(detectionAt(0.69f, 0.14f)), 150_000_000L)
+        assertEquals(1, outSnap.tracks.size)
+        assertFalse(outSnap.tracks[0].inCorridor)
+        assertNull(outSnap.tracks[0].activeRungElapsedSec)
+
+        // Drifts back inside corridor at Rung 3 -> must NOT trigger false crossing from before exit
+        val reEnterSnap = tracker.processFrame(listOf(detectionAt(0.58f, 0.17f)), 250_000_000L)
+        assertEquals(1, reEnterSnap.tracks.size)
+        assertTrue(reEnterSnap.tracks[0].inCorridor)
+        assertFalse(reEnterSnap.isAlarmActive)
+        assertNull(reEnterSnap.newlyTriggeredAlert)
+    }
+
+    @Test
+    fun shrinkingCarResetsTimerAndAlertCooldownSuppressesSpam() {
+        val tracker = CorridorClosureTracker(
+            ClosureTrackerConfig(
+                corridorHalfWidth = 0.16f,
+                speedThresholdSec = 0.70f,
+                alertCooldownNs = 1_000_000_000L,
+                emaAlpha = 1.0f,
+                minDebounceFrames = 1
+            )
+        )
+        // R2 -> R3 triggers first alert at t = 0.20s
+        tracker.processFrame(listOf(detectionAt(0.50f, 0.11f)), 0L)
+        val a1 = tracker.processFrame(listOf(detectionAt(0.50f, 0.17f)), 200_000_000L)
+        assertNotNull(a1.newlyTriggeredAlert)
+
+        // R3 -> R4 within cooldown (t = 0.45s < 1.20s) must be suppressed by cooldown
+        val a2 = tracker.processFrame(listOf(detectionAt(0.50f, 0.27f)), 450_000_000L)
+        assertNull(a2.newlyTriggeredAlert)
+
+        // Shrink back to R2 at t = 0.60s -> timer cleared
+        val shrunk = tracker.processFrame(listOf(detectionAt(0.50f, 0.11f)), 600_000_000L)
+        assertNull(shrunk.tracks[0].activeRungElapsedSec)
+    }
+
+    @Test
+    fun brakeLightActivationTriggersDoubleBeepIndependentlyOfRungCrossing() {
+        val tracker = CorridorClosureTracker(
+            ClosureTrackerConfig(corridorHalfWidth = 0.16f, speedThresholdSec = 0.40f, emaAlpha = 1.0f)
+        )
+        val dimCar = detectionAt(0.50f, 0.14f).copy(taillightIntensity = 0.25f)
+        val brightBrakeCar = detectionAt(0.50f, 0.14f).copy(taillightIntensity = 0.85f)
+
+        // Establish steady dim baseline
+        tracker.processFrame(listOf(dimCar), 0L)
+        tracker.processFrame(listOf(dimCar), 100_000_000L)
+        // Two consecutive brake bloom frames without changing bounding box size/rung
+        val b1 = tracker.processFrame(listOf(brightBrakeCar), 200_000_000L)
+        assertNull(b1.newlyTriggeredBrakeAlert)
+        val b2 = tracker.processFrame(listOf(brightBrakeCar), 260_000_000L)
+
+        assertNotNull(b2.newlyTriggeredBrakeAlert)
+        assertTrue(b2.isBrakeAlertActive)
+        // Closure alarm must remain false since no rung was crossed
+        assertFalse(b2.isAlarmActive)
+        assertNull(b2.newlyTriggeredAlert)
+    }
+
+    @Test
+    fun offCorridorBrakeLightsAreIgnored() {
+        val tracker = CorridorClosureTracker(ClosureTrackerConfig(corridorHalfWidth = 0.16f))
+        val adjDim = detectionAt(0.82f, 0.14f).copy(taillightIntensity = 0.24f)
+        val adjBright = detectionAt(0.82f, 0.14f).copy(taillightIntensity = 0.90f)
+
+        tracker.processFrame(listOf(adjDim), 0L)
+        tracker.processFrame(listOf(adjBright), 100_000_000L)
+        val snap = tracker.processFrame(listOf(adjBright), 180_000_000L)
+
+        assertNull(snap.newlyTriggeredBrakeAlert)
+        assertFalse(snap.isBrakeAlertActive)
     }
 }

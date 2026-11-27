@@ -2,6 +2,7 @@ import mainActivityKt from '../../android-project/app/src/main/java/com/vehiclec
 import scaleLadderKt from '../../android-project/app/src/main/java/com/vehicleclosurerate/tracking/ScaleLadder.kt?raw';
 import corridorClosureTrackerKt from '../../android-project/app/src/main/java/com/vehicleclosurerate/tracking/CorridorClosureTracker.kt?raw';
 import cameraPipelineKt from '../../android-project/app/src/main/java/com/vehicleclosurerate/vision/CameraPipeline.kt?raw';
+import nightTaillightDetectorKt from '../../android-project/app/src/main/java/com/vehicleclosurerate/vision/NightTaillightDetector.kt?raw';
 import vehicleDetectorKt from '../../android-project/app/src/main/java/com/vehicleclosurerate/vision/VehicleDetector.kt?raw';
 import closureAlertManagerKt from '../../android-project/app/src/main/java/com/vehicleclosurerate/alert/ClosureAlertManager.kt?raw';
 import hudOverlayCanvasKt from '../../android-project/app/src/main/java/com/vehicleclosurerate/ui/HudOverlayCanvas.kt?raw';
@@ -53,6 +54,14 @@ export const ANDROID_PROJECT_FILES: AndroidSourceFile[] = [
     layer: 'Vision',
     summary: 'Zero-storage CameraX Preview + ImageAnalysis (STRATEGY_KEEP_ONLY_LATEST) with reusable RGBA_8888 RAM buffer.',
     content: cameraPipelineKt,
+  },
+  {
+    id: 'night-taillight-detector',
+    path: 'vision/NightTaillightDetector.kt',
+    zipPath: 'VehicleClosureRate/app/src/main/java/com/vehicleclosurerate/vision/NightTaillightDetector.kt',
+    layer: 'Vision',
+    summary: 'Auto night red-halo taillight pair detector, MediaPipe fusion, and rear brake-light intensity analyzer.',
+    content: nightTaillightDetectorKt,
   },
   {
     id: 'vehicle-detector',

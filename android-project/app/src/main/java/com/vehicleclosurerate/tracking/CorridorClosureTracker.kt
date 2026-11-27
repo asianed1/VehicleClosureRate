@@ -20,7 +20,8 @@ data class NormRect(
 data class VehicleDetection(
     val boundingBox: NormRect, // Normalized [0f..1f] in upright frame coordinates
     val confidence: Float,
-    val label: String
+    val label: String,
+    val taillightIntensity: Float? = null
 )
 
 enum class TrackBoxState {
@@ -54,13 +55,22 @@ data class ClosureAlertEvent(
     val timestampNs: Long
 )
 
+data class BrakeLightEvent(
+    val trackId: Int,
+    val intensityDelta: Float,
+    val currentIntensity: Float,
+    val timestampNs: Long
+)
+
 data class ClosureTrackerConfig(
     val corridorHalfWidth: Float = 0.16f,
     val speedThresholdSec: Float = 0.45f,
     val staleRungTimeoutNs: Long = 3_000_000_000L,
     val alertCooldownNs: Long = 900_000_000L,
+    val brakeBeepCooldownNs: Long = 2_500_000_000L,
     val boundaryHighlightNs: Long = 900_000_000L,
     val alarmBannerHoldNs: Long = 1_400_000_000L,
+    val brakeBannerHoldNs: Long = 1_200_000_000L,
     val trackExpirationNs: Long = 650_000_000L,
     val emaAlpha: Float = 0.35f,
     val minDebounceFrames: Int = 2
@@ -74,6 +84,9 @@ data class TrackerSnapshot(
     val isAlarmActive: Boolean,
     val activeAlertEvent: ClosureAlertEvent?,
     val newlyTriggeredAlert: ClosureAlertEvent?,
+    val isBrakeAlertActive: Boolean,
+    val activeBrakeEvent: BrakeLightEvent?,
+    val newlyTriggeredBrakeAlert: BrakeLightEvent?,
     val capturedFastestPassSec: Float?
 )
 
@@ -97,6 +110,8 @@ class CorridorClosureTracker(
 
     private var isCapturingPass: Boolean = false
     private var capturedFastestPassSec: Float? = null
+    private var brakeAlertActiveUntilNs: Long = -1L
+    private var activeBrakeEvent: BrakeLightEvent? = null
 
     private data class InternalTrack(
         val id: Int,
@@ -112,7 +127,10 @@ class CorridorClosureTracker(
         var previousSmoothedDiagonal: Float,
         var boundaryCrossedUntilNs: Long,
         var alertHighlightedUntilNs: Long,
-        var lastCrossingTimeSec: Float?
+        var lastCrossingTimeSec: Float?,
+        var baselineTaillightIntensity: Float?,
+        var brakeConfirmFrames: Int,
+        var lastBrakeBeepNs: Long
     )
 
     @Synchronized
@@ -140,6 +158,8 @@ class CorridorClosureTracker(
         activeAlertEvent = null
         alarmActiveUntilNs = -1L
         lastGlobalAlertNs = -1L
+        activeBrakeEvent = null
+        brakeAlertActiveUntilNs = -1L
     }
 
     @Synchronized
@@ -190,6 +210,7 @@ class CorridorClosureTracker(
         }
 
         var newlyTriggeredAlert: ClosureAlertEvent? = null
+        var newlyTriggeredBrakeAlert: BrakeLightEvent? = null
 
         // 3. Update matched tracks
         for ((tIdx, dIdx) in pairs) {
@@ -219,6 +240,11 @@ class CorridorClosureTracker(
             if (alertFromTrack != null) {
                 newlyTriggeredAlert = alertFromTrack
             }
+
+            val brakeFromTrack = evaluateBrakeLightActivation(track, det.taillightIntensity, timestampNs)
+            if (brakeFromTrack != null) {
+                newlyTriggeredBrakeAlert = brakeFromTrack
+            }
         }
 
         // 4. Create new tracks for unmatched detections
@@ -247,7 +273,10 @@ class CorridorClosureTracker(
                         previousSmoothedDiagonal = diag,
                         boundaryCrossedUntilNs = -1L,
                         alertHighlightedUntilNs = -1L,
-                        lastCrossingTimeSec = null
+                        lastCrossingTimeSec = null,
+                        baselineTaillightIntensity = if (inside) det.taillightIntensity else null,
+                        brakeConfirmFrames = 0,
+                        lastBrakeBeepNs = -1L
                     )
                 )
             }
@@ -256,6 +285,11 @@ class CorridorClosureTracker(
         val alarmActive = timestampNs <= alarmActiveUntilNs
         if (!alarmActive) {
             activeAlertEvent = null
+        }
+
+        val brakeActive = timestampNs <= brakeAlertActiveUntilNs
+        if (!brakeActive) {
+            activeBrakeEvent = null
         }
 
         // 5. Build immutable UI snapshot
@@ -309,8 +343,57 @@ class CorridorClosureTracker(
             isAlarmActive = alarmActive,
             activeAlertEvent = activeAlertEvent,
             newlyTriggeredAlert = newlyTriggeredAlert,
+            isBrakeAlertActive = brakeActive,
+            activeBrakeEvent = activeBrakeEvent,
+            newlyTriggeredBrakeAlert = newlyTriggeredBrakeAlert,
             capturedFastestPassSec = capturedFastestPassSec
         )
+    }
+
+    private fun evaluateBrakeLightActivation(
+        track: InternalTrack,
+        rawIntensity: Float?,
+        timestampNs: Long
+    ): BrakeLightEvent? {
+        if (!track.inCorridor || rawIntensity == null) {
+            track.baselineTaillightIntensity = null
+            track.brakeConfirmFrames = 0
+            return null
+        }
+
+        val baseline = track.baselineTaillightIntensity
+        if (baseline == null) {
+            track.baselineTaillightIntensity = rawIntensity
+            track.brakeConfirmFrames = 0
+            return null
+        }
+
+        val delta = rawIntensity - baseline
+        val isBrightSpike = rawIntensity >= 0.45f && (delta >= 0.16f || rawIntensity >= baseline * 1.38f)
+
+        if (isBrightSpike) {
+            track.brakeConfirmFrames++
+            val cooldownElapsed = track.lastBrakeBeepNs < 0L ||
+                (timestampNs - track.lastBrakeBeepNs) >= config.brakeBeepCooldownNs
+            if (track.brakeConfirmFrames >= 2 && cooldownElapsed) {
+                track.lastBrakeBeepNs = timestampNs
+                track.brakeConfirmFrames = 0
+                track.baselineTaillightIntensity = rawIntensity
+                brakeAlertActiveUntilNs = timestampNs + config.brakeBannerHoldNs
+                val event = BrakeLightEvent(
+                    trackId = track.id,
+                    intensityDelta = delta,
+                    currentIntensity = rawIntensity,
+                    timestampNs = timestampNs
+                )
+                activeBrakeEvent = event
+                return event
+            }
+        } else {
+            track.brakeConfirmFrames = 0
+            track.baselineTaillightIntensity = 0.14f * rawIntensity + 0.86f * baseline
+        }
+        return null
     }
 
     private fun evaluateCorridorAndRung(
@@ -378,15 +461,21 @@ class CorridorClosureTracker(
                     val cooldownElapsed = lastGlobalAlertNs < 0L || (timestampNs - lastGlobalAlertNs) >= config.alertCooldownNs
 
                     if (perStepSec <= config.speedThresholdSec && persistenceMet && cooldownElapsed) {
+                        val toRungNumber = newRung + 1
+                        val immediateDanger = toRungNumber >= 4 ||
+                            perStepSec <= (config.speedThresholdSec * 0.6f) ||
+                            stepsCrossed > 1
+
                         lastGlobalAlertNs = timestampNs
                         alarmActiveUntilNs = timestampNs + config.alarmBannerHoldNs
                         track.alertHighlightedUntilNs = timestampNs + config.alarmBannerHoldNs
                         val event = ClosureAlertEvent(
                             trackId = track.id,
                             fromRung = prevRung + 1,
-                            toRung = newRung + 1,
+                            toRung = toRungNumber,
                             crossingTimeSec = perStepSec,
                             thresholdSec = config.speedThresholdSec,
+                            isImmediateDanger = immediateDanger,
                             timestampNs = timestampNs
                         )
                         activeAlertEvent = event

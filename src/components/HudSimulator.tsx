@@ -18,13 +18,20 @@ import {
 } from '../engine/closureTracker';
 import { SCALE_RUNGS } from '../engine/scaleLadder';
 
-type ScenarioId = 'sudden-brake' | 'steady-cruise' | 'lane-cutin' | 'manual-test' | 'live-camera';
+type ScenarioId =
+  | 'sudden-brake'
+  | 'night-taillights'
+  | 'steady-cruise'
+  | 'lane-cutin'
+  | 'manual-test'
+  | 'live-camera';
 
 interface SimCarState {
   id: string;
   centerX: number;
   diag: number;
   braking: boolean;
+  taillightIntensity: number;
   color: string;
   label: string;
 }
@@ -34,6 +41,11 @@ const SCENARIOS: Array<{ id: ScenarioId; label: string; description: string }> =
     id: 'sudden-brake',
     label: 'Sudden Brake',
     description: 'Lead vehicle decelerates hard inside the forward corridor, climbing rungs rapidly.',
+  },
+  {
+    id: 'night-taillights',
+    label: 'Night Taillights',
+    description: 'Tracks paired rear lights in darkness; brake-light bloom triggers two fast early beeps before rapid closure.',
   },
   {
     id: 'steady-cruise',
@@ -100,6 +112,9 @@ export const HudSimulator: React.FC = () => {
     isAlarmActive: false,
     activeAlertEvent: null,
     newlyTriggeredAlert: null,
+    isBrakeAlertActive: false,
+    activeBrakeEvent: null,
+    newlyTriggeredBrakeAlert: null,
     capturedFastestPassSec: null,
   });
 
@@ -205,6 +220,9 @@ export const HudSimulator: React.FC = () => {
       isAlarmActive: false,
       activeAlertEvent: null,
       newlyTriggeredAlert: null,
+      isBrakeAlertActive: false,
+      activeBrakeEvent: null,
+      newlyTriggeredBrakeAlert: null,
       capturedFastestPassSec: null,
     };
     latestSnapshotRef.current = emptySnap;
@@ -266,6 +284,7 @@ export const HudSimulator: React.FC = () => {
               centerX: 0.5 + Math.sin(tSec * 1.1) * 0.012,
               diag: leadDiag,
               braking,
+              taillightIntensity: braking ? 0.88 : 0.28,
               color: '#CBD5E1',
               label: 'car',
             });
@@ -275,8 +294,51 @@ export const HudSimulator: React.FC = () => {
               centerX: 0.81,
               diag: 0.07 + adjProgress * 0.24,
               braking: false,
+              taillightIntensity: 0.26,
               color: '#64748B',
               label: 'car',
+            });
+          } else if (scenario === 'night-taillights') {
+            // 8.2s night cycle:
+            // 0..2.0s: dim steady taillights at R2 (no alarm)
+            // 2.0..3.1s: driver taps brakes -> instant bright bloom BEFORE rapid closure -> 2 fast beeps!
+            // 3.1..5.8s: car decelerates rapidly across R2 -> R3 -> R4 -> R5 -> full collision alarm!
+            // 5.8..8.2s: car pulls away & resets
+            const cycle = tSec % 8.2;
+            let diag = 0.12;
+            let braking = false;
+            if (cycle < 2.0) {
+              diag = 0.12 + (cycle / 2.0) * 0.01;
+              braking = false;
+            } else if (cycle < 3.1) {
+              diag = 0.13 + ((cycle - 2.0) / 1.1) * 0.02;
+              braking = true;
+            } else if (cycle < 5.8) {
+              const p = (cycle - 3.1) / 2.7;
+              diag = 0.15 + Math.pow(p, 1.75) * 0.50;
+              braking = true;
+            } else {
+              const p = (cycle - 5.8) / 2.4;
+              diag = 0.65 - p * 0.53;
+              braking = false;
+            }
+            simCars.push({
+              id: 'night-lead',
+              centerX: 0.5 + Math.sin(tSec * 0.8) * 0.01,
+              diag,
+              braking,
+              taillightIntensity: braking ? 0.91 : 0.24,
+              color: '#111622',
+              label: 'taillights',
+            });
+            simCars.push({
+              id: 'night-adj',
+              centerX: 0.19,
+              diag: 0.11 + ((tSec * 0.28) % 1) * 0.28,
+              braking: true,
+              taillightIntensity: 0.85,
+              color: '#0F141E',
+              label: 'taillights',
             });
           } else if (scenario === 'steady-cruise') {
             const diag = 0.13 + Math.sin(tSec * 0.75) * 0.024;
@@ -285,6 +347,7 @@ export const HudSimulator: React.FC = () => {
               centerX: 0.5 + Math.sin(tSec * 0.5) * 0.02,
               diag,
               braking: false,
+              taillightIntensity: 0.25,
               color: '#94A3B8',
               label: 'car',
             });
@@ -293,6 +356,7 @@ export const HudSimulator: React.FC = () => {
               centerX: 0.2,
               diag: 0.09 + ((tSec * 0.45) % 1) * 0.36,
               braking: false,
+              taillightIntensity: 0.25,
               color: '#475569',
               label: 'truck',
             });
@@ -323,6 +387,7 @@ export const HudSimulator: React.FC = () => {
               centerX: cx,
               diag,
               braking,
+              taillightIntensity: braking ? 0.88 : 0.26,
               color: '#E2E8F0',
               label: 'car',
             });
@@ -331,15 +396,18 @@ export const HudSimulator: React.FC = () => {
               centerX: 0.18,
               diag: 0.16,
               braking: false,
+              taillightIntensity: 0.25,
               color: '#475569',
               label: 'car',
             });
           } else {
+            const isClose = manualTargetRef.current.diag > 0.35;
             simCars.push({
               id: 'manual',
               centerX: manualTargetRef.current.centerX,
               diag: manualTargetRef.current.diag,
-              braking: manualTargetRef.current.diag > 0.35,
+              braking: isClose,
+              taillightIntensity: isClose ? 0.85 : 0.28,
               color: '#E2E8F0',
               label: 'car',
             });
@@ -357,7 +425,7 @@ export const HudSimulator: React.FC = () => {
             ctx.fillStyle = 'rgba(8, 11, 16, 0.22)';
             ctx.fillRect(0, 0, w, h);
           } else {
-            drawSyntheticHighway(ctx, w, h, tSec, simCars);
+            drawSyntheticHighway(ctx, w, h, tSec, simCars, scenario === 'night-taillights');
           }
 
           // 3. Process detections through the CorridorClosureTracker
@@ -368,21 +436,27 @@ export const HudSimulator: React.FC = () => {
                 boundingBox: buildRectFromDiag(c.centerX, centerY, c.diag),
                 confidence: 0.94,
                 label: c.label,
+                taillightIntensity: c.taillightIntensity,
               };
             });
 
             const nextSnap = trackerRef.current.processFrame(detections, now);
             const prevAlarmActive = latestSnapshotRef.current.isAlarmActive;
+            const prevBrakeActive = latestSnapshotRef.current.isBrakeAlertActive;
             latestSnapshotRef.current = nextSnap;
             if (nextSnap.newlyTriggeredAlert) {
               webClosureAudio.triggerAlarm(false, nextSnap.newlyTriggeredAlert.isImmediateDanger);
+            } else if (nextSnap.newlyTriggeredBrakeAlert) {
+              webClosureAudio.triggerBrakeBeep();
             }
 
             // Update React HUD readouts at ~20Hz or immediately on alert/rung change
             if (
               now - lastUiCommitTime >= 50 ||
               nextSnap.newlyTriggeredAlert !== null ||
-              nextSnap.isAlarmActive !== prevAlarmActive
+              nextSnap.newlyTriggeredBrakeAlert !== null ||
+              nextSnap.isAlarmActive !== prevAlarmActive ||
+              nextSnap.isBrakeAlertActive !== prevBrakeActive
             ) {
               lastUiCommitTime = now;
               if (nextSnap.capturedFastestPassSec !== null) {
@@ -586,7 +660,7 @@ export const HudSimulator: React.FC = () => {
             </div>
 
             {/* High-Visibility Onscreen Alert Banner */}
-            {isAlarmShowing && (
+            {isAlarmShowing ? (
               <div className="pointer-events-none absolute top-20 left-1/2 -translate-x-1/2 flex items-center gap-3 rounded-lg border border-red-400/60 bg-red-700/95 px-4 py-2.5 shadow-lg">
                 <AlertTriangle className="h-5 w-5 shrink-0 text-white" />
                 <div>
@@ -602,6 +676,20 @@ export const HudSimulator: React.FC = () => {
                   </div>
                 </div>
               </div>
+            ) : (
+              snapshot.isBrakeAlertActive && (
+                <div className="pointer-events-none absolute top-20 left-1/2 -translate-x-1/2 flex items-center gap-3 rounded-lg border border-amber-400/70 bg-amber-500/95 px-4 py-2 text-slate-950 shadow-lg">
+                  <AlertTriangle className="h-4 w-4 shrink-0" />
+                  <div>
+                    <div className="text-xs font-bold tracking-wide">BRAKE LIGHTS AHEAD</div>
+                    <div className="font-mono text-[11px] tabular-nums text-slate-900">
+                      {snapshot.activeBrakeEvent
+                        ? `Track #${snapshot.activeBrakeEvent.trackId} rear lights brightened (+${Math.round(snapshot.activeBrakeEvent.intensityDelta * 100)}%) · 2 Fast Beeps`
+                        : 'Lead vehicle braking'}
+                    </div>
+                  </div>
+                </div>
+              )
             )}
 
             {/* Live Camera fallback note */}
@@ -821,25 +909,26 @@ function drawSyntheticHighway(
   w: number,
   h: number,
   tSec: number,
-  cars: SimCarState[]
+  cars: SimCarState[],
+  isNightMode: boolean
 ): void {
-  // Dusk sky gradient
+  // Sky gradient (pitch dark in Night Taillights mode)
   const skyGrad = ctx.createLinearGradient(0, 0, 0, h * 0.44);
-  skyGrad.addColorStop(0, '#070B12');
-  skyGrad.addColorStop(1, '#151E2E');
+  skyGrad.addColorStop(0, isNightMode ? '#020305' : '#070B12');
+  skyGrad.addColorStop(1, isNightMode ? '#060910' : '#151E2E');
   ctx.fillStyle = skyGrad;
   ctx.fillRect(0, 0, w, h * 0.44);
 
   // Asphalt road surface
   const horizonY = h * 0.43;
   const roadGrad = ctx.createLinearGradient(0, horizonY, 0, h);
-  roadGrad.addColorStop(0, '#181E29');
-  roadGrad.addColorStop(1, '#0B0E14');
+  roadGrad.addColorStop(0, isNightMode ? '#07090F' : '#181E29');
+  roadGrad.addColorStop(1, isNightMode ? '#030407' : '#0B0E14');
   ctx.fillStyle = roadGrad;
   ctx.fillRect(0, horizonY, w, h - horizonY);
 
   // Horizon line
-  ctx.strokeStyle = 'rgba(148, 163, 184, 0.2)';
+  ctx.strokeStyle = isNightMode ? 'rgba(148, 163, 184, 0.08)' : 'rgba(148, 163, 184, 0.2)';
   ctx.lineWidth = 1;
   ctx.beginPath();
   ctx.moveTo(0, horizonY);
@@ -852,7 +941,11 @@ function drawSyntheticHighway(
   for (let i = 0; i < laneOffsets.length; i++) {
     const bottomX = w * (0.5 + laneOffsets[i]);
     const isOuter = i === 0 || i === laneOffsets.length - 1;
-    ctx.strokeStyle = isOuter ? 'rgba(226, 232, 240, 0.22)' : 'rgba(226, 232, 240, 0.26)';
+    ctx.strokeStyle = isNightMode
+      ? 'rgba(226, 232, 240, 0.11)'
+      : isOuter
+      ? 'rgba(226, 232, 240, 0.22)'
+      : 'rgba(226, 232, 240, 0.26)';
     ctx.lineWidth = isOuter ? 2 : 1.5;
     if (!isOuter) {
       ctx.setLineDash([18, 20]);
@@ -878,29 +971,57 @@ function drawSyntheticHighway(
     const bh = (rect.bottom - rect.top) * h;
 
     // Ground shadow
-    ctx.fillStyle = 'rgba(0, 0, 0, 0.55)';
+    ctx.fillStyle = isNightMode ? 'rgba(0, 0, 0, 0.8)' : 'rgba(0, 0, 0, 0.55)';
     ctx.beginPath();
     ctx.ellipse(x + bw * 0.5, y + bh * 0.96, bw * 0.52, Math.max(3, bh * 0.12), 0, 0, Math.PI * 2);
     ctx.fill();
 
-    // Car rear silhouette
-    ctx.fillStyle = car.color;
+    // Car rear silhouette (near-black in night mode so taillights dominate)
+    ctx.fillStyle = isNightMode ? '#0C1018' : car.color;
     ctx.beginPath();
     ctx.roundRect(x + bw * 0.06, y + bh * 0.36, bw * 0.88, bh * 0.56, Math.max(4, bw * 0.08));
     ctx.fill();
 
     // Cabin / rear glass
-    ctx.fillStyle = '#1E293B';
+    ctx.fillStyle = isNightMode ? '#06080D' : '#1E293B';
     ctx.beginPath();
     ctx.roundRect(x + bw * 0.16, y + bh * 0.08, bw * 0.68, bh * 0.34, Math.max(3, bw * 0.08));
     ctx.fill();
 
-    // Taillights (bright brake red when decelerating)
-    ctx.fillStyle = car.braking ? '#EF4444' : '#991B1B';
+    // Taillight glow corona when braking or at night
     const lightW = bw * 0.18;
     const lightH = Math.max(3, bh * 0.12);
-    ctx.fillRect(x + bw * 0.1, y + bh * 0.46, lightW, lightH);
-    ctx.fillRect(x + bw * 0.72, y + bh * 0.46, lightW, lightH);
+    const leftLightX = x + bw * 0.1;
+    const rightLightX = x + bw * 0.72;
+    const lightY = y + bh * 0.46;
+
+    if (isNightMode || car.braking) {
+      const glowRadius = Math.max(12, bw * (car.braking ? 0.34 : 0.16));
+      const glowAlpha = car.braking ? 0.62 : 0.28;
+      for (const lx of [leftLightX + lightW * 0.5, rightLightX + lightW * 0.5]) {
+        const g = ctx.createRadialGradient(lx, lightY + lightH * 0.5, 1, lx, lightY + lightH * 0.5, glowRadius);
+        g.addColorStop(0, `rgba(255, 70, 70, ${glowAlpha})`);
+        g.addColorStop(1, 'rgba(239, 68, 68, 0)');
+        ctx.fillStyle = g;
+        ctx.beginPath();
+        ctx.arc(lx, lightY + lightH * 0.5, glowRadius, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
+    // Left & right rear lamps (bright core when braking)
+    ctx.fillStyle = car.braking ? '#FF4D4D' : isNightMode ? '#B91C1C' : '#991B1B';
+    ctx.fillRect(leftLightX, lightY, lightW, lightH);
+    ctx.fillRect(rightLightX, lightY, lightW, lightH);
+
+    if (car.braking) {
+      // High-mount center 3rd brake light (CHMSL) + saturated hot core
+      ctx.fillStyle = '#FFE4E6';
+      ctx.fillRect(leftLightX + lightW * 0.25, lightY + lightH * 0.2, lightW * 0.5, lightH * 0.6);
+      ctx.fillRect(rightLightX + lightW * 0.25, lightY + lightH * 0.2, lightW * 0.5, lightH * 0.6);
+      ctx.fillStyle = '#EF4444';
+      ctx.fillRect(x + bw * 0.38, y + bh * 0.35, bw * 0.24, Math.max(2, bh * 0.05));
+    }
   }
 }
 

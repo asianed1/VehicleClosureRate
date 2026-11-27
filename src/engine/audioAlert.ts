@@ -47,6 +47,34 @@ class WebClosureAudioAlert {
       osc.stop(now + offset + 0.125);
     }
   }
+
+  /**
+   * Two fast, crisp 95 ms C6 chimes (55 ms gap) for lead-car brake-light activation,
+   * giving unmistakable early warning independent of the bounding-box closure siren.
+   */
+  public triggerBrakeBeep(): void {
+    if (this.isMuted) return;
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+
+    const now = ctx.currentTime;
+    const offsets = [0, 0.15];
+    for (const offset of offsets) {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(1046.5, now + offset);
+
+      gain.gain.setValueAtTime(0.001, now + offset);
+      gain.gain.exponentialRampToValueAtTime(0.24, now + offset + 0.006);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + offset + 0.095);
+
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now + offset);
+      osc.stop(now + offset + 0.1);
+    }
+  }
 }
 
 export const webClosureAudio = new WebClosureAudioAlert();

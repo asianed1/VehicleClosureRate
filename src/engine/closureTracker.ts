@@ -11,6 +11,7 @@ export interface VehicleDetection {
   boundingBox: NormRect;
   confidence: number;
   label: string;
+  taillightIntensity?: number | null;
 }
 
 export type TrackBoxState = 'NORMAL' | 'BOUNDARY_CROSSING' | 'ALARM' | 'OFF_CORRIDOR';
@@ -39,13 +40,22 @@ export interface ClosureAlertEvent {
   timestampMs: number;
 }
 
+export interface BrakeLightEvent {
+  trackId: number;
+  intensityDelta: number;
+  currentIntensity: number;
+  timestampMs: number;
+}
+
 export interface ClosureTrackerConfig {
   corridorHalfWidth: number;
   speedThresholdSec: number;
   staleRungTimeoutMs: number;
   alertCooldownMs: number;
+  brakeBeepCooldownMs: number;
   boundaryHighlightMs: number;
   alarmBannerHoldMs: number;
+  brakeBannerHoldMs: number;
   trackExpirationMs: number;
   emaAlpha: number;
   minDebounceFrames: number;
@@ -56,8 +66,10 @@ export const DEFAULT_TRACKER_CONFIG: ClosureTrackerConfig = {
   speedThresholdSec: 0.45,
   staleRungTimeoutMs: 3000,
   alertCooldownMs: 900,
+  brakeBeepCooldownMs: 2500,
   boundaryHighlightMs: 900,
   alarmBannerHoldMs: 1400,
+  brakeBannerHoldMs: 1200,
   trackExpirationMs: 650,
   emaAlpha: 0.35,
   minDebounceFrames: 2,
@@ -73,6 +85,9 @@ export interface TrackerSnapshot {
   isAlarmActive: boolean;
   activeAlertEvent: ClosureAlertEvent | null;
   newlyTriggeredAlert: ClosureAlertEvent | null;
+  isBrakeAlertActive: boolean;
+  activeBrakeEvent: BrakeLightEvent | null;
+  newlyTriggeredBrakeAlert: BrakeLightEvent | null;
   capturedFastestPassSec: number | null;
 }
 
@@ -91,6 +106,9 @@ interface InternalTrack {
   boundaryCrossedUntilMs: number;
   alertHighlightedUntilMs: number;
   lastCrossingTimeSec: number | null;
+  baselineTaillightIntensity: number | null;
+  brakeConfirmFrames: number;
+  lastBrakeBeepMs: number;
 }
 
 function rectWidth(r: NormRect): number {
@@ -134,6 +152,8 @@ export class CorridorClosureTracker {
   private activeAlertEvent: ClosureAlertEvent | null = null;
   private isCapturingPass = false;
   private capturedFastestPassSec: number | null = null;
+  private brakeAlertActiveUntilMs = -1;
+  private activeBrakeEvent: BrakeLightEvent | null = null;
 
   constructor(initialConfig: Partial<ClosureTrackerConfig> = {}) {
     this.config = { ...DEFAULT_TRACKER_CONFIG, ...initialConfig };
@@ -161,6 +181,8 @@ export class CorridorClosureTracker {
     this.activeAlertEvent = null;
     this.alarmActiveUntilMs = -1;
     this.lastGlobalAlertMs = -1;
+    this.activeBrakeEvent = null;
+    this.brakeAlertActiveUntilMs = -1;
   }
 
   processFrame(detections: VehicleDetection[], timestampMs: number): TrackerSnapshot {
@@ -210,6 +232,7 @@ export class CorridorClosureTracker {
     }
 
     let newlyTriggeredAlert: ClosureAlertEvent | null = null;
+    let newlyTriggeredBrakeAlert: BrakeLightEvent | null = null;
 
     for (const [tIdx, dIdx] of pairs) {
       const track = this.internalTracks[tIdx];
@@ -235,6 +258,15 @@ export class CorridorClosureTracker {
       if (alertFromTrack) {
         newlyTriggeredAlert = alertFromTrack;
       }
+
+      const brakeFromTrack = this.evaluateBrakeLightActivation(
+        track,
+        det.taillightIntensity ?? null,
+        timestampMs
+      );
+      if (brakeFromTrack) {
+        newlyTriggeredBrakeAlert = brakeFromTrack;
+      }
     }
 
     for (let dIdx = 0; dIdx < detections.length; dIdx++) {
@@ -258,6 +290,9 @@ export class CorridorClosureTracker {
           boundaryCrossedUntilMs: -1,
           alertHighlightedUntilMs: -1,
           lastCrossingTimeSec: null,
+          baselineTaillightIntensity: inside ? det.taillightIntensity ?? null : null,
+          brakeConfirmFrames: 0,
+          lastBrakeBeepMs: -1,
         });
       }
     }
@@ -265,6 +300,11 @@ export class CorridorClosureTracker {
     const isAlarmActive = timestampMs <= this.alarmActiveUntilMs;
     if (!isAlarmActive) {
       this.activeAlertEvent = null;
+    }
+
+    const isBrakeAlertActive = timestampMs <= this.brakeAlertActiveUntilMs;
+    if (!isBrakeAlertActive) {
+      this.activeBrakeEvent = null;
     }
 
     let primaryTrack: InternalTrack | null = null;
@@ -319,8 +359,58 @@ export class CorridorClosureTracker {
       isAlarmActive,
       activeAlertEvent: this.activeAlertEvent,
       newlyTriggeredAlert,
+      isBrakeAlertActive,
+      activeBrakeEvent: this.activeBrakeEvent,
+      newlyTriggeredBrakeAlert,
       capturedFastestPassSec: this.capturedFastestPassSec,
     };
+  }
+
+  private evaluateBrakeLightActivation(
+    track: InternalTrack,
+    rawIntensity: number | null,
+    timestampMs: number
+  ): BrakeLightEvent | null {
+    if (!track.inCorridor || rawIntensity === null) {
+      track.baselineTaillightIntensity = null;
+      track.brakeConfirmFrames = 0;
+      return null;
+    }
+
+    const baseline = track.baselineTaillightIntensity;
+    if (baseline === null) {
+      track.baselineTaillightIntensity = rawIntensity;
+      track.brakeConfirmFrames = 0;
+      return null;
+    }
+
+    const delta = rawIntensity - baseline;
+    const isBrightSpike = rawIntensity >= 0.45 && (delta >= 0.16 || rawIntensity >= baseline * 1.38);
+
+    if (isBrightSpike) {
+      track.brakeConfirmFrames++;
+      const cooldownElapsed =
+        track.lastBrakeBeepMs < 0 ||
+        timestampMs - track.lastBrakeBeepMs >= this.config.brakeBeepCooldownMs;
+      if (track.brakeConfirmFrames >= 2 && cooldownElapsed) {
+        track.lastBrakeBeepMs = timestampMs;
+        track.brakeConfirmFrames = 0;
+        track.baselineTaillightIntensity = rawIntensity;
+        this.brakeAlertActiveUntilMs = timestampMs + this.config.brakeBannerHoldMs;
+        const event: BrakeLightEvent = {
+          trackId: track.id,
+          intensityDelta: delta,
+          currentIntensity: rawIntensity,
+          timestampMs,
+        };
+        this.activeBrakeEvent = event;
+        return event;
+      }
+    } else {
+      track.brakeConfirmFrames = 0;
+      track.baselineTaillightIntensity = 0.14 * rawIntensity + 0.86 * baseline;
+    }
+    return null;
   }
 
   private evaluateCorridorAndRung(

@@ -138,9 +138,9 @@ export default function App() {
 
             <div className="rounded-xl border border-slate-800 bg-[#0D111A] p-5">
               <div className="text-xs font-medium text-emerald-400">03 · Visual &amp; Audio Alert</div>
-              <h3 className="mt-1.5 text-base font-semibold text-slate-100">Debounced FCW Alarm</h3>
+              <h3 className="mt-1.5 text-base font-semibold text-slate-100">Debounced FCW &amp; Brake Alerts</h3>
               <p className="mt-2 text-xs leading-relaxed text-slate-400">
-                Combines 2-frame expansion persistence and a 0.9s cooldown with ToneGenerator alarm chimes, Vibrator haptics, optional TTS speech, red 3px bounding boxes, and a pulsing red screen border.
+                Pairs a 0 dBFS alarm-stream AudioTrack siren (bypassing media/ringer volume on immediate danger) with two fast brake-light beeps, Vibrator haptics, optional TTS, red 3px boxes, and a pulsing red border.
               </p>
             </div>
 

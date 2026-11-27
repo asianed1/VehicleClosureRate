@@ -64,6 +64,9 @@ import com.vehicleclosurerate.tracking.ClosureTrackerConfig
 import com.vehicleclosurerate.tracking.CorridorClosureTracker
 import com.vehicleclosurerate.tracking.TrackerSnapshot
 import com.vehicleclosurerate.vision.CameraPipeline
+import com.vehicleclosurerate.vision.NightTaillightDetector
+import androidx.compose.material.icons.filled.NightsStay
+import androidx.compose.material3.TextButton
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.util.Locale
@@ -99,6 +102,8 @@ fun VehicleClosureScreen() {
     var corridorHalfWidth by remember { mutableFloatStateOf(0.16f) }
     var isCapturingPass by remember { mutableStateOf(false) }
     var testAlarmActive by remember { mutableStateOf(false) }
+    var nightMode by remember { mutableStateOf(NightTaillightDetector.NightMode.AUTO) }
+    var isNightActive by remember { mutableStateOf(false) }
     var detectorError by remember { mutableStateOf<String?>(null) }
 
     var snapshot by remember {
@@ -111,6 +116,9 @@ fun VehicleClosureScreen() {
                 isAlarmActive = false,
                 activeAlertEvent = null,
                 newlyTriggeredAlert = null,
+                isBrakeAlertActive = false,
+                activeBrakeEvent = null,
+                newlyTriggeredBrakeAlert = null,
                 capturedFastestPassSec = null
             )
         )
@@ -199,12 +207,16 @@ fun VehicleClosureScreen() {
         CameraPipeline(
             context = context,
             tracker = tracker,
-            onFrameTracked = { newSnapshot, w, h ->
+            onFrameTracked = { newSnapshot, w, h, nightOn ->
                 snapshot = newSnapshot
                 frameWidth = w
                 frameHeight = h
-                newSnapshot.newlyTriggeredAlert?.let { alert ->
-                    alertManager.triggerFastClosureAlarm(isImmediateDanger = alert.isImmediateDanger)
+                isNightActive = nightOn
+                val closureAlert = newSnapshot.newlyTriggeredAlert
+                if (closureAlert != null) {
+                    alertManager.triggerFastClosureAlarm(isImmediateDanger = closureAlert.isImmediateDanger)
+                } else if (newSnapshot.newlyTriggeredBrakeAlert != null) {
+                    alertManager.triggerBrakeLightBeep()
                 }
             },
             onDetectorError = { err -> detectorError = err }
@@ -213,6 +225,10 @@ fun VehicleClosureScreen() {
 
     LaunchedEffect(isPaused) {
         cameraPipeline.setPaused(isPaused)
+    }
+
+    LaunchedEffect(nightMode) {
+        cameraPipeline.setNightMode(nightMode)
     }
 
     DisposableEffect(lifecycleOwner) {
@@ -269,15 +285,41 @@ fun VehicleClosureScreen() {
                         String.format(Locale.US, "%.2fs", it)
                     } ?: "--"
                     val rungText = snapshot.activeCorridorRungLabel ?: "No Lead Car"
+                    val nightLabel = if (isNightActive) " · Night" else ""
                     Text(
-                        text = "Fastest: $fastestText  ·  Active: $rungText",
+                        text = "Fastest: $fastestText  ·  Active: $rungText$nightLabel",
                         color = Color(0xFFCBD5E1),
                         fontSize = 12.sp,
                         fontFamily = FontFamily.Monospace
                     )
                 }
 
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
+                    TextButton(
+                        onClick = {
+                            nightMode = when (nightMode) {
+                                NightTaillightDetector.NightMode.AUTO -> NightTaillightDetector.NightMode.FORCE_ON
+                                NightTaillightDetector.NightMode.FORCE_ON -> NightTaillightDetector.NightMode.OFF
+                                NightTaillightDetector.NightMode.OFF -> NightTaillightDetector.NightMode.AUTO
+                            }
+                        }
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.NightsStay,
+                            contentDescription = "Night taillight mode",
+                            tint = if (isNightActive) Color(0xFFF59E0B) else Color(0xFF94A3B8)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = when (nightMode) {
+                                NightTaillightDetector.NightMode.AUTO -> "Auto"
+                                NightTaillightDetector.NightMode.FORCE_ON -> "Night"
+                                NightTaillightDetector.NightMode.OFF -> "Day"
+                            },
+                            color = Color.White,
+                            fontSize = 11.sp
+                        )
+                    }
                     IconButton(
                         onClick = { isPaused = !isPaused }
                     ) {
@@ -335,6 +377,42 @@ fun VehicleClosureScreen() {
                         Text(
                             text = detail,
                             color = Color(0xFFFEE2E2),
+                            fontSize = 12.sp,
+                            fontFamily = FontFamily.Monospace
+                        )
+                    }
+                }
+            } else if (snapshot.isBrakeAlertActive) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(Color(0xE6D97706), RoundedCornerShape(12.dp))
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Warning,
+                        contentDescription = "Brake Lights Ahead",
+                        tint = Color.Black
+                    )
+                    Column {
+                        Text(
+                            text = "BRAKE LIGHTS AHEAD",
+                            color = Color.Black,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 14.sp
+                        )
+                        val detail = snapshot.activeBrakeEvent?.let {
+                            String.format(
+                                Locale.US,
+                                "Track #%d rear lights intensified (+%.0f%%) · 2 Fast Beeps",
+                                it.trackId, it.intensityDelta * 100f
+                            )
+                        } ?: "Lead vehicle braking"
+                        Text(
+                            text = detail,
+                            color = Color(0xFF1E293B),
                             fontSize = 12.sp,
                             fontFamily = FontFamily.Monospace
                         )
