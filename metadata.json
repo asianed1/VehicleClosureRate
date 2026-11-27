@@ -1,0 +1,6 @@
+{
+  "name": "VehicleClosureRate",
+  "description": "Real-time Android Kotlin & Jetpack Compose vehicle closure-rate HUD using CameraX zero-storage ImageAnalysis, center-corridor filtering, and a 6-rung logarithmic scale ladder with interactive browser simulator.",
+  "requestFramePermissions": ["camera"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

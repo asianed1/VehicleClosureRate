@@ -1,0 +1,174 @@
+import mainActivityKt from '../../android-project/app/src/main/java/com/vehicleclosurerate/MainActivity.kt?raw';
+import scaleLadderKt from '../../android-project/app/src/main/java/com/vehicleclosurerate/tracking/ScaleLadder.kt?raw';
+import corridorClosureTrackerKt from '../../android-project/app/src/main/java/com/vehicleclosurerate/tracking/CorridorClosureTracker.kt?raw';
+import cameraPipelineKt from '../../android-project/app/src/main/java/com/vehicleclosurerate/vision/CameraPipeline.kt?raw';
+import vehicleDetectorKt from '../../android-project/app/src/main/java/com/vehicleclosurerate/vision/VehicleDetector.kt?raw';
+import closureAlertManagerKt from '../../android-project/app/src/main/java/com/vehicleclosurerate/alert/ClosureAlertManager.kt?raw';
+import hudOverlayCanvasKt from '../../android-project/app/src/main/java/com/vehicleclosurerate/ui/HudOverlayCanvas.kt?raw';
+import vehicleClosureScreenKt from '../../android-project/app/src/main/java/com/vehicleclosurerate/ui/VehicleClosureScreen.kt?raw';
+import androidManifestXml from '../../android-project/app/src/main/AndroidManifest.xml?raw';
+import appBuildGradleKts from '../../android-project/app/build.gradle.kts?raw';
+import rootBuildGradleKts from '../../android-project/build.gradle.kts?raw';
+import settingsGradleKts from '../../android-project/settings.gradle.kts?raw';
+import libsVersionsToml from '../../android-project/gradle/libs.versions.toml?raw';
+import gradleProperties from '../../android-project/gradle.properties?raw';
+import proguardRulesPro from '../../android-project/app/proguard-rules.pro?raw';
+import stringsXml from '../../android-project/app/src/main/res/values/strings.xml?raw';
+import themesXml from '../../android-project/app/src/main/res/values/themes.xml?raw';
+import readmeMd from '../../android-project/README.md?raw';
+
+export interface AndroidSourceFile {
+  id: string;
+  path: string;
+  zipPath: string;
+  layer: 'Tracking' | 'Vision' | 'Alert' | 'Compose UI' | 'Gradle & Config';
+  summary: string;
+  content: string;
+}
+
+export const ANDROID_PROJECT_FILES: AndroidSourceFile[] = [
+  {
+    id: 'corridor-tracker',
+    path: 'tracking/CorridorClosureTracker.kt',
+    zipPath: 'VehicleClosureRate/app/src/main/java/com/vehicleclosurerate/tracking/CorridorClosureTracker.kt',
+    layer: 'Tracking',
+    summary: 'IoU + center-distance ID tracker, center-corridor gate, upward rung crossing timer, 3.0s stale reset, debounce & cooldown.',
+    content: corridorClosureTrackerKt,
+  },
+  {
+    id: 'scale-ladder',
+    path: 'tracking/ScaleLadder.kt',
+    zipPath: 'VehicleClosureRate/app/src/main/java/com/vehicleclosurerate/tracking/ScaleLadder.kt',
+    layer: 'Tracking',
+    summary: '6-rung logarithmic scale ladder (0.06 to 0.68) and scale-invariant normalized diagonal helper.',
+    content: scaleLadderKt,
+  },
+  {
+    id: 'camera-pipeline',
+    path: 'vision/CameraPipeline.kt',
+    zipPath: 'VehicleClosureRate/app/src/main/java/com/vehicleclosurerate/vision/CameraPipeline.kt',
+    layer: 'Vision',
+    summary: 'Zero-storage CameraX Preview + ImageAnalysis (STRATEGY_KEEP_ONLY_LATEST) with reusable RGBA_8888 RAM buffer.',
+    content: cameraPipelineKt,
+  },
+  {
+    id: 'vehicle-detector',
+    path: 'vision/VehicleDetector.kt',
+    zipPath: 'VehicleClosureRate/app/src/main/java/com/vehicleclosurerate/vision/VehicleDetector.kt',
+    layer: 'Vision',
+    summary: 'On-device MediaPipe ObjectDetector filtering car, truck, bus, and motorcycle with GPU/CPU fallback.',
+    content: vehicleDetectorKt,
+  },
+  {
+    id: 'alert-manager',
+    path: 'alert/ClosureAlertManager.kt',
+    zipPath: 'VehicleClosureRate/app/src/main/java/com/vehicleclosurerate/alert/ClosureAlertManager.kt',
+    layer: 'Alert',
+    summary: 'Alarm stream ToneGenerator, Vibrator haptic pulse, optional TTS voice warning, mute toggle & test alarm.',
+    content: closureAlertManagerKt,
+  },
+  {
+    id: 'hud-overlay',
+    path: 'ui/HudOverlayCanvas.kt',
+    zipPath: 'VehicleClosureRate/app/src/main/java/com/vehicleclosurerate/ui/HudOverlayCanvas.kt',
+    layer: 'Compose UI',
+    summary: 'Compose Canvas drawing vertical corridor guides, 3-pixel green/red bounding boxes, Track IDs, and pulsing red border.',
+    content: hudOverlayCanvasKt,
+  },
+  {
+    id: 'closure-screen',
+    path: 'ui/VehicleClosureScreen.kt',
+    zipPath: 'VehicleClosureRate/app/src/main/java/com/vehicleclosurerate/ui/VehicleClosureScreen.kt',
+    layer: 'Compose UI',
+    summary: 'Full-screen CameraX HUD, permission flow, FLAG_KEEP_SCREEN_ON, speed & corridor sliders, and Capture Fastest Pass.',
+    content: vehicleClosureScreenKt,
+  },
+  {
+    id: 'main-activity',
+    path: 'MainActivity.kt',
+    zipPath: 'VehicleClosureRate/app/src/main/java/com/vehicleclosurerate/MainActivity.kt',
+    layer: 'Compose UI',
+    summary: 'Edge-to-edge ComponentActivity entrypoint hosting VehicleClosureScreen.',
+    content: mainActivityKt,
+  },
+  {
+    id: 'app-gradle',
+    path: 'app/build.gradle.kts',
+    zipPath: 'VehicleClosureRate/app/build.gradle.kts',
+    layer: 'Gradle & Config',
+    summary: 'Module Gradle config with CameraX, Compose BOM, MediaPipe Vision, and preBuild TFLite model download task.',
+    content: appBuildGradleKts,
+  },
+  {
+    id: 'manifest',
+    path: 'app/src/main/AndroidManifest.xml',
+    zipPath: 'VehicleClosureRate/app/src/main/AndroidManifest.xml',
+    layer: 'Gradle & Config',
+    summary: 'Requests CAMERA and VIBRATE permissions only — zero storage permissions.',
+    content: androidManifestXml,
+  },
+  {
+    id: 'libs-toml',
+    path: 'gradle/libs.versions.toml',
+    zipPath: 'VehicleClosureRate/gradle/libs.versions.toml',
+    layer: 'Gradle & Config',
+    summary: 'Gradle version catalog pinning CameraX 1.4.0, MediaPipe 0.10.18, and Jetpack Compose.',
+    content: libsVersionsToml,
+  },
+  {
+    id: 'root-gradle',
+    path: 'build.gradle.kts',
+    zipPath: 'VehicleClosureRate/build.gradle.kts',
+    layer: 'Gradle & Config',
+    summary: 'Root Gradle plugin declarations.',
+    content: rootBuildGradleKts,
+  },
+  {
+    id: 'settings-gradle',
+    path: 'settings.gradle.kts',
+    zipPath: 'VehicleClosureRate/settings.gradle.kts',
+    layer: 'Gradle & Config',
+    summary: 'Gradle project settings and repository resolution.',
+    content: settingsGradleKts,
+  },
+  {
+    id: 'gradle-props',
+    path: 'gradle.properties',
+    zipPath: 'VehicleClosureRate/gradle.properties',
+    layer: 'Gradle & Config',
+    summary: 'JVM heap and AndroidX settings.',
+    content: gradleProperties,
+  },
+  {
+    id: 'proguard',
+    path: 'app/proguard-rules.pro',
+    zipPath: 'VehicleClosureRate/app/proguard-rules.pro',
+    layer: 'Gradle & Config',
+    summary: 'ProGuard keep rules for MediaPipe.',
+    content: proguardRulesPro,
+  },
+  {
+    id: 'strings-xml',
+    path: 'app/src/main/res/values/strings.xml',
+    zipPath: 'VehicleClosureRate/app/src/main/res/values/strings.xml',
+    layer: 'Gradle & Config',
+    summary: 'Android app name string resource.',
+    content: stringsXml,
+  },
+  {
+    id: 'themes-xml',
+    path: 'app/src/main/res/values/themes.xml',
+    zipPath: 'VehicleClosureRate/app/src/main/res/values/themes.xml',
+    layer: 'Gradle & Config',
+    summary: 'Dark full-screen window theme.',
+    content: themesXml,
+  },
+  {
+    id: 'readme-md',
+    path: 'README.md',
+    zipPath: 'VehicleClosureRate/README.md',
+    layer: 'Gradle & Config',
+    summary: 'Architecture summary and Android Studio setup instructions.',
+    content: readmeMd,
+  },
+];
