@@ -7,6 +7,7 @@ import android.view.WindowManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.view.PreviewView
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -19,6 +20,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -51,7 +53,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -59,6 +63,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.vehicleclosurerate.R
 import com.vehicleclosurerate.alert.ClosureAlertManager
 import com.vehicleclosurerate.tracking.ClosureTrackerConfig
 import com.vehicleclosurerate.tracking.CorridorClosureTracker
@@ -174,6 +179,12 @@ fun VehicleClosureScreen() {
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
+                Image(
+                    painter = painterResource(id = R.drawable.ic_brand_logo),
+                    contentDescription = "VehicleClosureRate logo",
+                    modifier = Modifier.size(96.dp),
+                    contentScale = ContentScale.Fit
+                )
                 Text(
                     text = "Camera Access Required",
                     color = Color.White,
@@ -274,24 +285,35 @@ fun VehicleClosureScreen() {
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(
-                        text = "VehicleClosureRate",
-                        color = Color.White,
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.Bold
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Image(
+                        painter = painterResource(id = R.drawable.ic_brand_logo),
+                        contentDescription = "VehicleClosureRate logo",
+                        modifier = Modifier.size(38.dp),
+                        contentScale = ContentScale.Fit
                     )
-                    val fastestText = snapshot.fastestRecentCrossingSec?.let {
-                        String.format(Locale.US, "%.2fs", it)
-                    } ?: "--"
-                    val rungText = snapshot.activeCorridorRungLabel ?: "No Lead Car"
-                    val nightLabel = if (isNightActive) " · Night" else ""
-                    Text(
-                        text = "Fastest: $fastestText  ·  Active: $rungText$nightLabel",
-                        color = Color(0xFFCBD5E1),
-                        fontSize = 12.sp,
-                        fontFamily = FontFamily.Monospace
-                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = "VehicleClosureRate",
+                            color = Color.White,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        val fastestText = snapshot.fastestRecentCrossingSec?.let {
+                            String.format(Locale.US, "%.2fs", it)
+                        } ?: "--"
+                        val rungText = snapshot.activeCorridorRungLabel ?: "No Lead Car"
+                        val nightLabel = if (isNightActive) " · Night" else ""
+                        Text(
+                            text = "Fastest: $fastestText  ·  Active: $rungText$nightLabel",
+                            color = Color(0xFFCBD5E1),
+                            fontSize = 12.sp,
+                            fontFamily = FontFamily.Monospace
+                        )
+                    }
                 }
 
                 Row(horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {

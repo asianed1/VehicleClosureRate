@@ -1,18 +1,24 @@
 import { Download } from 'lucide-react';
 import { AndroidSourceExplorer } from './components/AndroidSourceExplorer';
 import { HudSimulator } from './components/HudSimulator';
+import { VehicleClosureLogo } from './components/VehicleClosureLogo';
+import { ANDROID_BRAND_BINARY_FILES, base64ToUint8Array } from './data/androidBrandAssets';
 import { ANDROID_PROJECT_FILES } from './data/androidProjectFiles';
 import { SCALE_RUNGS } from './engine/scaleLadder';
 import { buildZipBlob } from './engine/zipExport';
 
 export default function App() {
   const handleDownloadZip = () => {
-    const blob = buildZipBlob(
-      ANDROID_PROJECT_FILES.map((f) => ({
+    const blob = buildZipBlob([
+      ...ANDROID_PROJECT_FILES.map((f) => ({
         path: f.zipPath,
         content: f.content,
-      }))
-    );
+      })),
+      ...ANDROID_BRAND_BINARY_FILES.map((bin) => ({
+        path: bin.zipPath,
+        content: base64ToUint8Array(bin.base64),
+      })),
+    ]);
     const url = URL.createObjectURL(blob);
     const anchor = document.createElement('a');
     anchor.href = url;
@@ -27,12 +33,13 @@ export default function App() {
     <div className="min-h-screen bg-[#080B10] text-slate-100">
       {/* 3-Zone Top Bar */}
       <header className="sticky top-0 z-30 border-b border-slate-800/80 bg-[#080B10]/90 backdrop-blur-md">
-        <div className="mx-auto flex max-w-7xl items-center justify-between gap-8 px-4 py-3.5 sm:px-6 lg:px-8">
+        <div className="mx-auto flex max-w-7xl items-center justify-between gap-8 px-4 py-3 sm:px-6 lg:px-8">
           <a
             href="#simulator"
-            className="text-lg font-bold tracking-tight text-slate-50 whitespace-nowrap shrink-0"
+            className="flex items-center gap-2.5 text-lg font-bold tracking-tight text-slate-50 whitespace-nowrap shrink-0"
           >
-            VehicleClosureRate
+            <VehicleClosureLogo size={42} className="shrink-0 drop-shadow-sm" />
+            <span>VehicleClosureRate</span>
           </a>
 
           <nav className="hidden md:flex items-center gap-6 text-sm font-medium text-slate-400">

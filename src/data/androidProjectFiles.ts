@@ -20,6 +20,8 @@ import readmeMd from '../../android-project/README.md?raw';
 import buildAndroidYml from '../../android-project/.github/workflows/build-android.yml?raw';
 import gradleWrapperProps from '../../android-project/gradle/wrapper/gradle-wrapper.properties?raw';
 import trackerTestKt from '../../android-project/app/src/test/java/com/vehicleclosurerate/CorridorClosureTrackerTest.kt?raw';
+import icLauncherXml from '../../android-project/app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml?raw';
+import icLauncherRoundXml from '../../android-project/app/src/main/res/mipmap-anydpi-v26/ic_launcher_round.xml?raw';
 
 export interface AndroidSourceFile {
   id: string;
@@ -174,6 +176,22 @@ export const ANDROID_PROJECT_FILES: AndroidSourceFile[] = [
     layer: 'Gradle & Config',
     summary: 'Dark full-screen window theme.',
     content: themesXml,
+  },
+  {
+    id: 'ic-launcher-xml',
+    path: 'app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml',
+    zipPath: 'VehicleClosureRate/app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml',
+    layer: 'Gradle & Config',
+    summary: 'Adaptive launcher icon referencing white background and inline-cars logo foreground.',
+    content: icLauncherXml,
+  },
+  {
+    id: 'ic-launcher-round-xml',
+    path: 'app/src/main/res/mipmap-anydpi-v26/ic_launcher_round.xml',
+    zipPath: 'VehicleClosureRate/app/src/main/res/mipmap-anydpi-v26/ic_launcher_round.xml',
+    layer: 'Gradle & Config',
+    summary: 'Adaptive circular launcher icon referencing white background and logo foreground.',
+    content: icLauncherRoundXml,
   },
   {
     id: 'tracker-test',

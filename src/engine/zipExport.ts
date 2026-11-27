@@ -1,6 +1,6 @@
 export interface ZipEntryInput {
   path: string;
-  content: string;
+  content: string | Uint8Array;
 }
 
 const crcTable = (() => {
@@ -34,7 +34,8 @@ export function buildZipBlob(entries: ZipEntryInput[]): Blob {
 
   for (const entry of entries) {
     const nameBytes = encoder.encode(entry.path);
-    const dataBytes = encoder.encode(entry.content);
+    const dataBytes =
+      typeof entry.content === 'string' ? encoder.encode(entry.content) : entry.content;
     const crc = crc32(dataBytes);
 
     const localHeader = new Uint8Array(30 + nameBytes.length);

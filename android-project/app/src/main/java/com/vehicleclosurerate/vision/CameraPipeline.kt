@@ -52,10 +52,6 @@ class CameraPipeline(
 
     private val mainExecutor = ContextCompat.getMainExecutor(context)
 
-    init {
-        onDetectorError(detector.initErrorMessage)
-    }
-
     fun setPaused(paused: Boolean) {
         isPaused.set(paused)
     }
@@ -94,10 +90,16 @@ class CameraPipeline(
                     analyzeFrameInMemory(imageProxy)
                 }
 
+                val selector = if (provider.hasCamera(CameraSelector.DEFAULT_BACK_CAMERA)) {
+                    CameraSelector.DEFAULT_BACK_CAMERA
+                } else {
+                    CameraSelector.DEFAULT_FRONT_CAMERA
+                }
+
                 provider.unbindAll()
                 provider.bindToLifecycle(
                     lifecycleOwner,
-                    CameraSelector.DEFAULT_BACK_CAMERA,
+                    selector,
                     preview,
                     imageAnalysis
                 )
@@ -115,12 +117,19 @@ class CameraPipeline(
 
             val width = imageProxy.width
             val height = imageProxy.height
-            val bitmap = copyRgbaProxyToReusableBitmap(imageProxy, width, height)
+            if (width <= 0 || height <= 0 || imageProxy.planes.isEmpty()) {
+                return
+            }
 
+            val bitmap = copyRgbaProxyToReusableBitmap(imageProxy, width, height)
             val rotationDegrees = imageProxy.imageInfo.rotationDegrees
             val timestampNs = imageProxy.imageInfo.timestamp
 
             val detectionResult = detector.detectInMemory(bitmap, rotationDegrees)
+            if (detectionResult.errorMessage != null) {
+                mainExecutor.execute { onDetectorError(detectionResult.errorMessage) }
+            }
+
             val uprightBitmap = ensureUprightBitmap(
                 source = bitmap,
                 rotationDegrees = rotationDegrees,
@@ -145,6 +154,9 @@ class CameraPipeline(
                     nightAnalysis.isNightActive
                 )
             }
+        } catch (t: Throwable) {
+            val msg = t.localizedMessage ?: t.javaClass.simpleName
+            mainExecutor.execute { onDetectorError("Frame analysis error: $msg") }
         } finally {
             imageProxy.close()
         }
@@ -160,19 +172,23 @@ class CameraPipeline(
         val buffer = plane.buffer
         buffer.rewind()
 
-        val pixelStride = plane.pixelStride
+        val pixelStride = plane.pixelStride.coerceAtLeast(4)
         val rowStride = plane.rowStride
-        val expectedRowBytes = width * pixelStride
+        val expectedRowBytes = width * 4
+        val limit = buffer.limit()
 
-        if (rowStride == expectedRowBytes) {
+        if (pixelStride == 4 && rowStride == expectedRowBytes && limit >= expectedRowBytes * height) {
             bitmap.copyPixelsFromBuffer(buffer)
         } else {
             val rowBitmap = ensureRowBuffer(expectedRowBytes)
             val packed = ensurePackedBuffer(expectedRowBytes * height)
             for (row in 0 until height) {
-                buffer.position(row * rowStride)
-                buffer.get(rowBitmap, 0, expectedRowBytes)
-                System.arraycopy(rowBitmap, 0, packed, row * expectedRowBytes, expectedRowBytes)
+                val rowStart = row * rowStride
+                if (rowStart >= limit) break
+                val available = (limit - rowStart).coerceAtMost(expectedRowBytes)
+                buffer.position(rowStart)
+                buffer.get(rowBitmap, 0, available)
+                System.arraycopy(rowBitmap, 0, packed, row * expectedRowBytes, available)
             }
             bitmap.copyPixelsFromBuffer(java.nio.ByteBuffer.wrap(packed))
         }

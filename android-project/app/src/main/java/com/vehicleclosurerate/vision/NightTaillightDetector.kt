@@ -311,8 +311,8 @@ class NightTaillightDetector {
 
                 // Synthesize realistic rear car bounding box around matched taillight pair
                 val boxLeft = (leftNormX - pairSpan * 0.14f).coerceIn(0f, 1f)
-                val boxRight = (rightNormX + pairSpan * 0.14f).coerceIn(0f, 1f)
-                val boxBottom = (pairCenterY + pairSpan * 0.28f).coerceIn(0f, 1f)
+                val boxRight = (rightNormX + pairSpan * 0.14f).coerceIn(boxLeft, 1f)
+                val boxBottom = (pairCenterY + pairSpan * 0.28f).coerceIn(0.03f, 1f)
                 val boxTop = (pairCenterY - pairSpan * 0.44f).coerceIn(0f, boxBottom - 0.02f)
 
                 val normBox = NormRect(boxLeft, boxTop, boxRight, boxBottom)

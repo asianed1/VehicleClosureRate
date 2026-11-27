@@ -64,11 +64,18 @@ class ClosureAlertManager(context: Context) {
     var isVoiceAlertEnabled: Boolean = false
 
     init {
-        tts = TextToSpeech(context.applicationContext) { status ->
-            if (status == TextToSpeech.SUCCESS) {
-                tts?.language = Locale.US
-                ttsReady = true
+        tts = try {
+            TextToSpeech(context.applicationContext) { status ->
+                if (status == TextToSpeech.SUCCESS) {
+                    try {
+                        tts?.language = Locale.US
+                        ttsReady = true
+                    } catch (_: Throwable) {
+                    }
+                }
             }
+        } catch (_: Throwable) {
+            null
         }
     }
 
