@@ -203,8 +203,8 @@ fun VehicleClosureScreen() {
                 snapshot = newSnapshot
                 frameWidth = w
                 frameHeight = h
-                if (newSnapshot.newlyTriggeredAlert != null) {
-                    alertManager.triggerFastClosureAlarm()
+                newSnapshot.newlyTriggeredAlert?.let { alert ->
+                    alertManager.triggerFastClosureAlarm(isImmediateDanger = alert.isImmediateDanger)
                 }
             },
             onDetectorError = { err -> detectorError = err }
@@ -314,8 +314,13 @@ fun VehicleClosureScreen() {
                         tint = Color.White
                     )
                     Column {
+                        val bannerTitle = if (snapshot.activeAlertEvent?.isImmediateDanger == true || testAlarmActive) {
+                            "IMMEDIATE COLLISION DANGER"
+                        } else {
+                            "RAPID CLOSURE ALARM"
+                        }
                         Text(
-                            text = "RAPID CLOSURE ALARM",
+                            text = bannerTitle,
                             color = Color.White,
                             fontWeight = FontWeight.Bold,
                             fontSize = 15.sp

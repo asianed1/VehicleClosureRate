@@ -375,7 +375,7 @@ export const HudSimulator: React.FC = () => {
             const prevAlarmActive = latestSnapshotRef.current.isAlarmActive;
             latestSnapshotRef.current = nextSnap;
             if (nextSnap.newlyTriggeredAlert) {
-              webClosureAudio.triggerAlarm(false);
+              webClosureAudio.triggerAlarm(false, nextSnap.newlyTriggeredAlert.isImmediateDanger);
             }
 
             // Update React HUD readouts at ~20Hz or immediately on alert/rung change
@@ -441,7 +441,7 @@ export const HudSimulator: React.FC = () => {
   };
 
   const triggerTestAlarm = () => {
-    webClosureAudio.triggerAlarm(true);
+    webClosureAudio.triggerAlarm(true, true);
     setTestAlarmActive(true);
     window.setTimeout(() => setTestAlarmActive(false), 1100);
   };
@@ -591,7 +591,9 @@ export const HudSimulator: React.FC = () => {
                 <AlertTriangle className="h-5 w-5 shrink-0 text-white" />
                 <div>
                   <div className="text-xs font-bold tracking-wide text-white">
-                    RAPID CLOSURE ALARM
+                    {snapshot.activeAlertEvent?.isImmediateDanger || testAlarmActive
+                      ? 'IMMEDIATE COLLISION DANGER'
+                      : 'RAPID CLOSURE ALARM'}
                   </div>
                   <div className="font-mono text-xs tabular-nums text-red-100">
                     {snapshot.activeAlertEvent

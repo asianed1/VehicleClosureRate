@@ -16,6 +16,9 @@ import proguardRulesPro from '../../android-project/app/proguard-rules.pro?raw';
 import stringsXml from '../../android-project/app/src/main/res/values/strings.xml?raw';
 import themesXml from '../../android-project/app/src/main/res/values/themes.xml?raw';
 import readmeMd from '../../android-project/README.md?raw';
+import buildAndroidYml from '../../android-project/.github/workflows/build-android.yml?raw';
+import gradleWrapperProps from '../../android-project/gradle/wrapper/gradle-wrapper.properties?raw';
+import trackerTestKt from '../../android-project/app/src/test/java/com/vehicleclosurerate/CorridorClosureTrackerTest.kt?raw';
 
 export interface AndroidSourceFile {
   id: string;
@@ -162,6 +165,30 @@ export const ANDROID_PROJECT_FILES: AndroidSourceFile[] = [
     layer: 'Gradle & Config',
     summary: 'Dark full-screen window theme.',
     content: themesXml,
+  },
+  {
+    id: 'tracker-test',
+    path: 'app/src/test/.../CorridorClosureTrackerTest.kt',
+    zipPath: 'VehicleClosureRate/app/src/test/java/com/vehicleclosurerate/CorridorClosureTrackerTest.kt',
+    layer: 'Tracking',
+    summary: 'JVM unit tests verifying 6-rung ladder, corridor gate, 3.0s stale timer reset, and Capture Fastest Pass.',
+    content: trackerTestKt,
+  },
+  {
+    id: 'gh-workflow',
+    path: '.github/workflows/build-android.yml',
+    zipPath: 'VehicleClosureRate/.github/workflows/build-android.yml',
+    layer: 'Gradle & Config',
+    summary: 'GitHub Actions workflow building Debug APK, Release APK, and Release AAB artifacts on push.',
+    content: buildAndroidYml,
+  },
+  {
+    id: 'gradle-wrapper',
+    path: 'gradle/wrapper/gradle-wrapper.properties',
+    zipPath: 'VehicleClosureRate/gradle/wrapper/gradle-wrapper.properties',
+    layer: 'Gradle & Config',
+    summary: 'Gradle 8.9 distribution properties.',
+    content: gradleWrapperProps,
   },
   {
     id: 'readme-md',

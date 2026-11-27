@@ -2,13 +2,13 @@ package com.vehicleclosurerate.vision
 
 import android.content.Context
 import android.graphics.Bitmap
-import android.graphics.RectF
 import com.google.mediapipe.framework.image.BitmapImageBuilder
 import com.google.mediapipe.tasks.core.BaseOptions
 import com.google.mediapipe.tasks.core.Delegate
 import com.google.mediapipe.tasks.vision.core.ImageProcessingOptions
 import com.google.mediapipe.tasks.vision.core.RunningMode
 import com.google.mediapipe.tasks.vision.objectdetector.ObjectDetector
+import com.vehicleclosurerate.tracking.NormRect
 import com.vehicleclosurerate.tracking.VehicleDetection
 import java.io.Closeable
 
@@ -93,11 +93,11 @@ class VehicleDetector(
         val detections = result.detections().mapNotNull { detection ->
             val topCategory = detection.categories().maxByOrNull { it.score() } ?: return@mapNotNull null
             val box = detection.boundingBox()
-            val normalizedRect = RectF(
-                (box.left / uprightWidth.toFloat()).coerceIn(0f, 1f),
-                (box.top / uprightHeight.toFloat()).coerceIn(0f, 1f),
-                (box.right / uprightWidth.toFloat()).coerceIn(0f, 1f),
-                (box.bottom / uprightHeight.toFloat()).coerceIn(0f, 1f)
+            val normalizedRect = NormRect(
+                left = (box.left / uprightWidth.toFloat()).coerceIn(0f, 1f),
+                top = (box.top / uprightHeight.toFloat()).coerceIn(0f, 1f),
+                right = (box.right / uprightWidth.toFloat()).coerceIn(0f, 1f),
+                bottom = (box.bottom / uprightHeight.toFloat()).coerceIn(0f, 1f)
             )
             if (normalizedRect.width() <= 0f || normalizedRect.height() <= 0f) {
                 return@mapNotNull null

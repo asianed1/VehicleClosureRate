@@ -35,6 +35,7 @@ export interface ClosureAlertEvent {
   toRung: number;
   crossingTimeSec: number;
   thresholdSec: number;
+  isImmediateDanger: boolean;
   timestampMs: number;
 }
 
@@ -351,7 +352,7 @@ export class CorridorClosureTracker {
       track.rungEntryMs !== null &&
       timestampMs - track.rungEntryMs > this.config.staleRungTimeoutMs
     ) {
-      track.rungEntryMs = newRung >= 0 ? timestampMs : null;
+      track.rungEntryMs = null;
     }
 
     const prevRung = track.currentRungIndex;
@@ -385,15 +386,22 @@ export class CorridorClosureTracker {
             timestampMs - this.lastGlobalAlertMs >= this.config.alertCooldownMs;
 
           if (perStepSec <= this.config.speedThresholdSec && persistenceMet && cooldownElapsed) {
+            const toRungNumber = newRung + 1;
+            const immediateDanger =
+              toRungNumber >= 4 ||
+              perStepSec <= this.config.speedThresholdSec * 0.6 ||
+              stepsCrossed > 1;
+
             this.lastGlobalAlertMs = timestampMs;
             this.alarmActiveUntilMs = timestampMs + this.config.alarmBannerHoldMs;
             track.alertHighlightedUntilMs = timestampMs + this.config.alarmBannerHoldMs;
             const event: ClosureAlertEvent = {
               trackId: track.id,
               fromRung: prevRung + 1,
-              toRung: newRung + 1,
+              toRung: toRungNumber,
               crossingTimeSec: perStepSec,
               thresholdSec: this.config.speedThresholdSec,
+              isImmediateDanger: immediateDanger,
               timestampMs,
             };
             this.activeAlertEvent = event;

@@ -37,6 +37,8 @@ class CameraPipeline(
     private var cameraProvider: ProcessCameraProvider? = null
     private var reusableBitmap: Bitmap? = null
 
+    private val mainExecutor = ContextCompat.getMainExecutor(context)
+
     init {
         onDetectorError(detector.initErrorMessage)
     }
@@ -81,7 +83,7 @@ class CameraPipeline(
                 preview,
                 imageAnalysis
             )
-        }, ContextCompat.getMainExecutor(context))
+        }, mainExecutor)
     }
 
     private fun analyzeFrameInMemory(imageProxy: ImageProxy) {
@@ -92,12 +94,7 @@ class CameraPipeline(
 
             val width = imageProxy.width
             val height = imageProxy.height
-            val bitmap = ensureReusableBitmap(width, height)
-
-            // Copy RGBA plane bytes directly into reusable RAM bitmap
-            val planeBuffer = imageProxy.planes[0].buffer
-            planeBuffer.rewind()
-            bitmap.copyPixelsFromBuffer(planeBuffer)
+            val bitmap = copyRgbaProxyToReusableBitmap(imageProxy, width, height)
 
             val rotationDegrees = imageProxy.imageInfo.rotationDegrees
             val timestampNs = imageProxy.imageInfo.timestamp
@@ -108,10 +105,56 @@ class CameraPipeline(
                 timestampNs = timestampNs
             )
 
-            onFrameTracked(snapshot, detectionResult.uprightWidth, detectionResult.uprightHeight)
+            mainExecutor.execute {
+                onFrameTracked(snapshot, detectionResult.uprightWidth, detectionResult.uprightHeight)
+            }
         } finally {
             imageProxy.close()
         }
+    }
+
+    private fun copyRgbaProxyToReusableBitmap(
+        imageProxy: ImageProxy,
+        width: Int,
+        height: Int
+    ): Bitmap {
+        val bitmap = ensureReusableBitmap(width, height)
+        val plane = imageProxy.planes[0]
+        val buffer = plane.buffer
+        buffer.rewind()
+
+        val pixelStride = plane.pixelStride
+        val rowStride = plane.rowStride
+        val expectedRowBytes = width * pixelStride
+
+        if (rowStride == expectedRowBytes) {
+            bitmap.copyPixelsFromBuffer(buffer)
+        } else {
+            val rowBitmap = ensureRowBuffer(expectedRowBytes)
+            val packed = ensurePackedBuffer(expectedRowBytes * height)
+            for (row in 0 until height) {
+                buffer.position(row * rowStride)
+                buffer.get(rowBitmap, 0, expectedRowBytes)
+                System.arraycopy(rowBitmap, 0, packed, row * expectedRowBytes, expectedRowBytes)
+            }
+            bitmap.copyPixelsFromBuffer(java.nio.ByteBuffer.wrap(packed))
+        }
+        return bitmap
+    }
+
+    private var rowBuffer: ByteArray? = null
+    private var packedBuffer: ByteArray? = null
+
+    private fun ensureRowBuffer(size: Int): ByteArray {
+        val existing = rowBuffer
+        if (existing != null && existing.size == size) return existing
+        return ByteArray(size).also { rowBuffer = it }
+    }
+
+    private fun ensurePackedBuffer(size: Int): ByteArray {
+        val existing = packedBuffer
+        if (existing != null && existing.size == size) return existing
+        return ByteArray(size).also { packedBuffer = it }
     }
 
     private fun ensureReusableBitmap(width: Int, height: Int): Bitmap {

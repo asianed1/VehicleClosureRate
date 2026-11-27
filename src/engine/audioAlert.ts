@@ -18,29 +18,33 @@ class WebClosureAudioAlert {
     return this.ctx;
   }
 
-  public triggerAlarm(forcePlay = false): void {
+  public triggerAlarm(forcePlay = false, isImmediateDanger = false): void {
     if (this.isMuted && !forcePlay) return;
     const ctx = this.ensureContext();
     if (!ctx) return;
 
     const now = ctx.currentTime;
-    // Dual-pulse forward collision tone matching Android ToneGenerator CDMA alert cadence
-    const pulses = [0, 0.14, 0.28];
-    for (const offset of pulses) {
+    const pulses = isImmediateDanger
+      ? [0, 0.14, 0.28, 0.42, 0.56]
+      : [0, 0.15, 0.30];
+    const peakGain = isImmediateDanger ? 0.32 : 0.2;
+
+    for (let i = 0; i < pulses.length; i++) {
+      const offset = pulses[i];
       const osc = ctx.createOscillator();
       const gain = ctx.createGain();
       osc.type = 'sawtooth';
-      osc.frequency.setValueAtTime(1180, now + offset);
-      osc.frequency.setValueAtTime(1480, now + offset + 0.045);
+      const baseFreq = i % 2 === 0 ? 1560 : 1980;
+      osc.frequency.setValueAtTime(baseFreq, now + offset);
 
       gain.gain.setValueAtTime(0.001, now + offset);
-      gain.gain.exponentialRampToValueAtTime(0.18, now + offset + 0.012);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + offset + 0.11);
+      gain.gain.exponentialRampToValueAtTime(peakGain, now + offset + 0.008);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + offset + 0.115);
 
       osc.connect(gain);
       gain.connect(ctx.destination);
       osc.start(now + offset);
-      osc.stop(now + offset + 0.12);
+      osc.stop(now + offset + 0.125);
     }
   }
 }

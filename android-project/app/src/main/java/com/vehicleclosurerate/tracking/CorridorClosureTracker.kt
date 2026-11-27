@@ -1,13 +1,24 @@
 package com.vehicleclosurerate.tracking
 
-import android.graphics.RectF
 import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
 
+data class NormRect(
+    val left: Float,
+    val top: Float,
+    val right: Float,
+    val bottom: Float
+) {
+    fun width(): Float = (right - left).coerceAtLeast(0f)
+    fun height(): Float = (bottom - top).coerceAtLeast(0f)
+    fun centerX(): Float = (left + right) * 0.5f
+    fun centerY(): Float = (top + bottom) * 0.5f
+}
+
 data class VehicleDetection(
-    val boundingBox: RectF, // Normalized [0f..1f] in upright frame coordinates
+    val boundingBox: NormRect, // Normalized [0f..1f] in upright frame coordinates
     val confidence: Float,
     val label: String
 )
@@ -21,7 +32,7 @@ enum class TrackBoxState {
 
 data class TrackedVehicle(
     val trackId: Int,
-    val boundingBox: RectF,
+    val boundingBox: NormRect,
     val confidence: Float,
     val label: String,
     val smoothedDiagonal: Float,
@@ -39,6 +50,7 @@ data class ClosureAlertEvent(
     val toRung: Int,
     val crossingTimeSec: Float,
     val thresholdSec: Float,
+    val isImmediateDanger: Boolean,
     val timestampNs: Long
 )
 
@@ -88,7 +100,7 @@ class CorridorClosureTracker(
 
     private data class InternalTrack(
         val id: Int,
-        var box: RectF,
+        var box: NormRect,
         var confidence: Float,
         var label: String,
         var smoothedDiagonal: Float,
@@ -190,7 +202,7 @@ class CorridorClosureTracker(
             val prevDiag = track.smoothedDiagonal
             val smoothed = config.emaAlpha * rawDiag + (1f - config.emaAlpha) * prevDiag
 
-            track.box = RectF(det.boundingBox)
+            track.box = det.boundingBox.copy()
             track.confidence = det.confidence
             track.label = det.label
             track.previousSmoothedDiagonal = prevDiag
@@ -223,7 +235,7 @@ class CorridorClosureTracker(
                 internalTracks.add(
                     InternalTrack(
                         id = nextTrackId++,
-                        box = RectF(det.boundingBox),
+                        box = det.boundingBox.copy(),
                         confidence = det.confidence,
                         label = det.label,
                         smoothedDiagonal = diag,
@@ -270,7 +282,7 @@ class CorridorClosureTracker(
 
             TrackedVehicle(
                 trackId = t.id,
-                boundingBox = RectF(t.box),
+                boundingBox = t.box.copy(),
                 confidence = t.confidence,
                 label = t.label,
                 smoothedDiagonal = t.smoothedDiagonal,
@@ -329,9 +341,10 @@ class CorridorClosureTracker(
         }
 
         // Check stale rung timer reset (> 3.0s lingering on same rung)
+        // Clear to null so an eventual step into the next rung starts fresh instead of using a stale timestamp
         val entryNs = track.rungEntryNs
         if (entryNs != null && (timestampNs - entryNs) > config.staleRungTimeoutNs) {
-            track.rungEntryNs = if (newRung >= 0) timestampNs else null
+            track.rungEntryNs = null
         }
 
         val prevRung = track.currentRungIndex
@@ -393,7 +406,7 @@ class CorridorClosureTracker(
         return triggeredAlert
     }
 
-    private fun computeIoU(a: RectF, b: RectF): Float {
+    private fun computeIoU(a: NormRect, b: NormRect): Float {
         val left = max(a.left, b.left)
         val top = max(a.top, b.top)
         val right = min(a.right, b.right)
@@ -404,7 +417,7 @@ class CorridorClosureTracker(
         return if (union > 0f) intersection / union else 0f
     }
 
-    private fun centerDistance(a: RectF, b: RectF): Float {
+    private fun centerDistance(a: NormRect, b: NormRect): Float {
         return hypot(a.centerX() - b.centerX(), a.centerY() - b.centerY())
     }
 }
