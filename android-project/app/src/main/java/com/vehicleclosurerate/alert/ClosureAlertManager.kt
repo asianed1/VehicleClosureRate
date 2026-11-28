@@ -2,11 +2,13 @@ package com.vehicleclosurerate.alert
 
 import android.content.Context
 import android.media.AudioAttributes
+import android.media.AudioDeviceInfo
 import android.media.AudioFocusRequest
 import android.media.AudioFormat
 import android.media.AudioManager
 import android.media.AudioTrack
 import android.media.ToneGenerator
+import android.media.audiofx.LoudnessEnhancer
 import android.os.Build
 import android.os.VibrationEffect
 import android.os.Vibrator
@@ -19,12 +21,14 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.PI
 import kotlin.math.sin
+import kotlin.math.tanh
 
 /**
  * Coordinates high-priority collision alarms that bypass media/ringer volume controls
- * via USAGE_ALARM + FLAG_AUDIBILITY_ENFORCED, duck background audio, temporarily boost
- * STREAM_ALARM to maximum volume during immediate danger (restoring prior volume after),
- * and synthesize full-scale 0 dBFS multi-harmonic alarm bursts strictly in RAM.
+ * via USAGE_ALARM + FLAG_AUDIBILITY_ENFORCED, duck background audio, route explicitly
+ * to the built-in speaker when Bluetooth is idle, temporarily boost STREAM_ALARM to
+ * maximum volume during immediate danger (restoring prior volume afterward), and apply
+ * soft-clipped 2.4-3.1 kHz harmonic synthesis + LoudnessEnhancer DSP gain.
  */
 class ClosureAlertManager(context: Context) {
 
@@ -50,8 +54,8 @@ class ClosureAlertManager(context: Context) {
     private var tts: TextToSpeech? = null
     private var ttsReady = false
 
-    private val standardAlarmPcm: ShortArray = synthesizeCollisionSirenPcm(pulseCount = 3)
-    private val immediateDangerPcm: ShortArray = synthesizeCollisionSirenPcm(pulseCount = 5)
+    private val cautionAlarmPcm: ShortArray = synthesizeCollisionSirenPcm(pulseCount = 3, softClipDrive = 1.35)
+    private val immediateDangerPcm: ShortArray = synthesizeCollisionSirenPcm(pulseCount = 5, softClipDrive = 1.95)
     private val brakeBeepPcm: ShortArray = synthesizeDoubleBrakeBeepPcm()
 
     @Volatile
@@ -79,11 +83,15 @@ class ClosureAlertManager(context: Context) {
         }
     }
 
-    fun triggerFastClosureAlarm(isImmediateDanger: Boolean = false) {
+    fun triggerFastClosureAlarm(
+        isImmediateDanger: Boolean = false,
+        voicePhraseOverride: String? = null
+    ) {
         if (!isMuted) {
             playAlarmBurst(isImmediateDanger = isImmediateDanger)
             if (isVoiceAlertEnabled && ttsReady) {
-                val phrase = if (isImmediateDanger) "Brake now! Collision danger" else "Rapid closure"
+                val phrase = voicePhraseOverride
+                    ?: if (isImmediateDanger) "Brake now! Collision danger" else "Caution, closing fast"
                 tts?.speak(phrase, TextToSpeech.QUEUE_FLUSH, null, "closure_alarm")
             }
         }
@@ -93,8 +101,8 @@ class ClosureAlertManager(context: Context) {
     }
 
     /**
-     * Plays two fast, crisp 95 ms alert beeps (55 ms gap) when the lead vehicle activates
-     * its brake lights, giving unmistakable early warning independent of the closure siren.
+     * Plays two fast, crisp 95 ms alert beeps (55 ms gap) when a far/medium lead vehicle
+     * activates its brake lights, giving unmistakable early caution without panic.
      */
     fun triggerBrakeLightBeep() {
         if (isMuted || isReleased.get() || audioExecutor.isShutdown) return
@@ -102,48 +110,49 @@ class ClosureAlertManager(context: Context) {
 
         try {
             audioExecutor.execute {
-            val focusRequest = requestDuckingFocus()
-            var track: AudioTrack? = null
-            try {
-                val sampleRate = 44100
-                val attrs = AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_ALARM)
-                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                    .build()
-                val format = AudioFormat.Builder()
-                    .setSampleRate(sampleRate)
-                    .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-                    .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
-                    .build()
-
-                track = AudioTrack.Builder()
-                    .setAudioAttributes(attrs)
-                    .setAudioFormat(format)
-                    .setTransferMode(AudioTrack.MODE_STATIC)
-                    .setBufferSizeInBytes(brakeBeepPcm.size * 2)
-                    .build()
-
-                track.write(brakeBeepPcm, 0, brakeBeepPcm.size)
-                track.setVolume(0.92f)
-                track.play()
-                Thread.sleep(275L)
-            } catch (_: Throwable) {
+                val focusRequest = requestDuckingFocus()
+                var track: AudioTrack? = null
                 try {
-                    toneGenerator?.startTone(ToneGenerator.TONE_PROP_BEEP, 90)
-                    Thread.sleep(145L)
-                    toneGenerator?.startTone(ToneGenerator.TONE_PROP_BEEP, 90)
+                    val sampleRate = 44100
+                    val attrs = AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_ALARM)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                        .build()
+                    val format = AudioFormat.Builder()
+                        .setSampleRate(sampleRate)
+                        .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                        .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                        .build()
+
+                    track = AudioTrack.Builder()
+                        .setAudioAttributes(attrs)
+                        .setAudioFormat(format)
+                        .setTransferMode(AudioTrack.MODE_STATIC)
+                        .setBufferSizeInBytes(brakeBeepPcm.size * 2)
+                        .build()
+
+                    routeToBuiltInSpeaker(track)
+                    track.write(brakeBeepPcm, 0, brakeBeepPcm.size)
+                    track.setVolume(0.92f)
+                    track.play()
+                    Thread.sleep(275L)
                 } catch (_: Throwable) {
+                    try {
+                        toneGenerator?.startTone(ToneGenerator.TONE_PROP_BEEP, 90)
+                        Thread.sleep(145L)
+                        toneGenerator?.startTone(ToneGenerator.TONE_PROP_BEEP, 90)
+                    } catch (_: Throwable) {
+                    }
+                } finally {
+                    try {
+                        track?.stop()
+                        track?.release()
+                    } catch (_: Throwable) {
+                    }
+                    abandonFocus(focusRequest)
+                    isPlaying.set(false)
                 }
-            } finally {
-                try {
-                    track?.stop()
-                    track?.release()
-                } catch (_: Throwable) {
-                }
-                abandonFocus(focusRequest)
-                isPlaying.set(false)
             }
-        }
         } catch (_: Throwable) {
             isPlaying.set(false)
         }
@@ -170,7 +179,7 @@ class ClosureAlertManager(context: Context) {
                 )
             )
         } else {
-            v.vibrate(VibrationEffect.createOneShot(220L, 255))
+            v.vibrate(VibrationEffect.createOneShot(180L, 220))
         }
     }
 
@@ -182,68 +191,97 @@ class ClosureAlertManager(context: Context) {
 
         try {
             audioExecutor.execute {
-            val previousVolume = boostAlarmStreamIfPermitted(isImmediateDanger)
-            val focusRequest = requestDuckingFocus()
-            var track: AudioTrack? = null
+                val previousVolume = boostAlarmStreamIfPermitted(isImmediateDanger)
+                val focusRequest = requestDuckingFocus()
+                var track: AudioTrack? = null
+                var enhancer: LoudnessEnhancer? = null
 
-            try {
-                val pcm = if (isImmediateDanger) immediateDangerPcm else standardAlarmPcm
-                val sampleRate = 44100
-                val bufferBytes = pcm.size * 2
-
-                val attrs = AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_ALARM)
-                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                    .setFlags(AudioAttributes.FLAG_AUDIBILITY_ENFORCED)
-                    .build()
-
-                val format = AudioFormat.Builder()
-                    .setSampleRate(sampleRate)
-                    .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-                    .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
-                    .build()
-
-                track = AudioTrack.Builder()
-                    .setAudioAttributes(attrs)
-                    .setAudioFormat(format)
-                    .setTransferMode(AudioTrack.MODE_STATIC)
-                    .setBufferSizeInBytes(bufferBytes)
-                    .build()
-
-                track.write(pcm, 0, pcm.size)
-                track.setVolume(AudioTrack.getMaxVolume())
-                track.play()
-
-                val durationMs = ((pcm.size.toDouble() / sampleRate) * 1000.0).toLong() + 80L
-                Thread.sleep(durationMs)
-            } catch (_: Throwable) {
-                // Fallback to hardware ToneGenerator on STREAM_ALARM if AudioTrack fails
                 try {
-                    toneGenerator?.startTone(
-                        ToneGenerator.TONE_CDMA_EMERGENCY_RINGBACK,
-                        if (isImmediateDanger) 700 else 420
-                    )
+                    val pcm = if (isImmediateDanger) immediateDangerPcm else cautionAlarmPcm
+                    val sampleRate = 44100
+                    val bufferBytes = pcm.size * 2
+
+                    val attrs = AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_ALARM)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                        .setFlags(AudioAttributes.FLAG_AUDIBILITY_ENFORCED)
+                        .build()
+
+                    val format = AudioFormat.Builder()
+                        .setSampleRate(sampleRate)
+                        .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                        .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                        .build()
+
+                    track = AudioTrack.Builder()
+                        .setAudioAttributes(attrs)
+                        .setAudioFormat(format)
+                        .setTransferMode(AudioTrack.MODE_STATIC)
+                        .setBufferSizeInBytes(bufferBytes)
+                        .build()
+
+                    routeToBuiltInSpeaker(track)
+
+                    // Apply hardware DSP LoudnessEnhancer for extra cabin-noise cut-through
+                    enhancer = try {
+                        LoudnessEnhancer(track.audioSessionId).apply {
+                            setTargetGain(if (isImmediateDanger) 850 else 400)
+                            enabled = true
+                        }
+                    } catch (_: Throwable) {
+                        null
+                    }
+
+                    track.write(pcm, 0, pcm.size)
+                    track.setVolume(AudioTrack.getMaxVolume())
+                    track.play()
+
+                    val durationMs = ((pcm.size.toDouble() / sampleRate) * 1000.0).toLong() + 80L
+                    Thread.sleep(durationMs)
                 } catch (_: Throwable) {
+                    try {
+                        toneGenerator?.startTone(
+                            ToneGenerator.TONE_CDMA_EMERGENCY_RINGBACK,
+                            if (isImmediateDanger) 760 else 420
+                        )
+                    } catch (_: Throwable) {
+                    }
+                } finally {
+                    try {
+                        enhancer?.enabled = false
+                        enhancer?.release()
+                    } catch (_: Throwable) {
+                    }
+                    try {
+                        track?.stop()
+                        track?.release()
+                    } catch (_: Throwable) {
+                    }
+                    abandonFocus(focusRequest)
+                    restoreAlarmStreamVolume(previousVolume)
+                    isPlaying.set(false)
                 }
-            } finally {
-                try {
-                    track?.stop()
-                    track?.release()
-                } catch (_: Throwable) {
-                }
-                abandonFocus(focusRequest)
-                restoreAlarmStreamVolume(previousVolume)
-                isPlaying.set(false)
             }
-        }
         } catch (_: Throwable) {
             isPlaying.set(false)
         }
     }
 
+    private fun routeToBuiltInSpeaker(track: AudioTrack) {
+        val am = audioManager ?: return
+        try {
+            val speaker = am.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
+                .firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER }
+            if (speaker != null) {
+                track.setPreferredDevice(speaker)
+            }
+        } catch (_: Throwable) {
+        }
+    }
+
     /**
      * Temporarily raises STREAM_ALARM so silent/low media & ringer settings cannot silence
-     * an immediate collision warning. Returns the previous alarm volume to restore afterward.
+     * a collision warning. Returns the previous alarm volume to restore afterward.
      */
     private fun boostAlarmStreamIfPermitted(isImmediateDanger: Boolean): Int? {
         val am = audioManager ?: return null
@@ -303,37 +341,38 @@ class ClosureAlertManager(context: Context) {
     }
 
     /**
-     * Generates a full-scale 0 dBFS multi-harmonic forward-collision siren in RAM.
+     * Generates a soft-clipped 0 dBFS multi-harmonic forward-collision siren in the
+     * 2.4-3.1 kHz phone-speaker peak sensitivity band for maximum perceived SPL.
      */
-    private fun synthesizeCollisionSirenPcm(pulseCount: Int): ShortArray {
+    private fun synthesizeCollisionSirenPcm(pulseCount: Int, softClipDrive: Double): ShortArray {
         val sampleRate = 44100
         val pulseSamples = (sampleRate * 0.115).toInt()
-        val gapSamples = (sampleRate * 0.045).toInt()
+        val gapSamples = (sampleRate * 0.042).toInt()
         val stride = pulseSamples + gapSamples
         val totalSamples = pulseCount * stride
         val out = ShortArray(totalSamples)
-        val rampSamples = (sampleRate * 0.006).toInt().coerceAtLeast(1)
+        val rampSamples = (sampleRate * 0.005).toInt().coerceAtLeast(1)
+        val normClip = tanh(softClipDrive)
 
         for (p in 0 until pulseCount) {
             val baseIdx = p * stride
-            val f1 = if (p % 2 == 0) 1560.0 else 1980.0
+            val f1 = if (p % 2 == 0) 2450.0 else 3080.0
             val f2 = f1 * 1.5
-            val f3 = f1 * 2.0
+            val f3 = f1 * 0.5
 
             for (i in 0 until pulseSamples) {
                 val t = i.toDouble() / sampleRate
-                // Rich harmonic blend with soft saturation for high perceived loudness
-                val raw = 0.55 * sin(2.0 * PI * f1 * t) +
-                    0.30 * sin(2.0 * PI * f2 * t) +
+                val raw = 0.62 * sin(2.0 * PI * f1 * t) +
+                    0.26 * sin(2.0 * PI * f2 * t) +
                     0.22 * sin(2.0 * PI * f3 * t)
-                val clamped = raw.coerceIn(-1.0, 1.0)
+                val shaped = (tanh(raw * softClipDrive) / normClip).coerceIn(-1.0, 1.0)
 
                 val env = when {
                     i < rampSamples -> i.toDouble() / rampSamples
                     i > pulseSamples - rampSamples -> (pulseSamples - i).toDouble() / rampSamples
                     else -> 1.0
                 }
-                out[baseIdx + i] = (clamped * env * Short.MAX_VALUE * 0.98).toInt().toShort()
+                out[baseIdx + i] = (shaped * env * Short.MAX_VALUE * 0.99).toInt().toShort()
             }
         }
         return out
@@ -347,7 +386,7 @@ class ClosureAlertManager(context: Context) {
         val totalSamples = pulseSamples * 2 + gapSamples
         val out = ShortArray(totalSamples)
         val ramp = (sampleRate * 0.006).toInt().coerceAtLeast(1)
-        val freq = 1046.5 // Clean C6 chime distinct from collision siren
+        val freq = 1046.5 // Crisp C6 double-chime distinct from 2.4-3.1 kHz siren
 
         for (p in 0 until 2) {
             val baseIdx = p * stride

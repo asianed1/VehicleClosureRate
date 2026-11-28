@@ -107,6 +107,7 @@ export const HudSimulator: React.FC = () => {
     fastestRecentCrossingSec: null,
     activeCorridorRungIndex: -1,
     activeCorridorRungLabel: null,
+    activeCorridorBoxState: null,
     activeCorridorDiagonal: null,
     activeRungTimerSec: null,
     isAlarmActive: false,
@@ -215,6 +216,7 @@ export const HudSimulator: React.FC = () => {
       fastestRecentCrossingSec: null,
       activeCorridorRungIndex: -1,
       activeCorridorRungLabel: null,
+      activeCorridorBoxState: null,
       activeCorridorDiagonal: null,
       activeRungTimerSec: null,
       isAlarmActive: false,
@@ -447,7 +449,11 @@ export const HudSimulator: React.FC = () => {
             if (nextSnap.newlyTriggeredAlert) {
               webClosureAudio.triggerAlarm(false, nextSnap.newlyTriggeredAlert.isImmediateDanger);
             } else if (nextSnap.newlyTriggeredBrakeAlert) {
-              webClosureAudio.triggerBrakeBeep();
+              if (nextSnap.newlyTriggeredBrakeAlert.isImminentProximity) {
+                webClosureAudio.triggerAlarm(false, true);
+              } else {
+                webClosureAudio.triggerBrakeBeep();
+              }
             }
 
             // Update React HUD readouts at ~20Hz or immediately on alert/rung change
@@ -466,7 +472,7 @@ export const HudSimulator: React.FC = () => {
             }
           }
 
-          // 4. Draw HUD overlay (Corridor guides + 3px green/red bounding boxes + labels)
+          // 4. Draw HUD overlay (Corridor guides + 10-rung concentric ladder + thick bounding boxes)
           const activeSnap = latestSnapshotRef.current;
           drawHudOverlay(
             ctx,
@@ -474,7 +480,12 @@ export const HudSimulator: React.FC = () => {
             h,
             corridorHalfWidthRef.current,
             activeSnap.tracks,
-            activeSnap.isAlarmActive || testAlarmActiveRef.current
+            activeSnap.activeCorridorRungIndex,
+            activeSnap.activeCorridorBoxState,
+            activeSnap.isAlarmActive ||
+              (activeSnap.isBrakeAlertActive &&
+                (activeSnap.activeBrakeEvent?.isImminentProximity ?? false)) ||
+              testAlarmActiveRef.current
           );
 
           ctx.restore();
@@ -520,7 +531,13 @@ export const HudSimulator: React.FC = () => {
     window.setTimeout(() => setTestAlarmActive(false), 1100);
   };
 
-  const isAlarmShowing = snapshot.isAlarmActive || testAlarmActive;
+  const isImminentBrakeActive =
+    snapshot.isBrakeAlertActive && (snapshot.activeBrakeEvent?.isImminentProximity ?? false);
+  const isAlarmShowing = snapshot.isAlarmActive || isImminentBrakeActive || testAlarmActive;
+  const isCautionOnly =
+    !testAlarmActive &&
+    !isImminentBrakeActive &&
+    snapshot.activeAlertEvent?.severity === 'CAUTION';
   const activeScenarioMeta = SCENARIOS.find((s) => s.id === scenario);
 
   return (
@@ -587,9 +604,13 @@ export const HudSimulator: React.FC = () => {
               }`}
             />
 
-            {/* Flashing Red Screen Perimeter Border during active alarm */}
+            {/* Flashing Perimeter Border during active alarm */}
             {isAlarmShowing && (
-              <div className="animate-alarm-border pointer-events-none absolute inset-0 rounded-xl border-[6px] border-red-500" />
+              <div
+                className={`animate-alarm-border pointer-events-none absolute inset-0 rounded-xl border-[7px] ${
+                  isCautionOnly ? 'border-amber-400' : 'border-red-500'
+                }`}
+              />
             )}
 
             {/* Top HUD Telemetry Ribbon */}
@@ -661,17 +682,33 @@ export const HudSimulator: React.FC = () => {
 
             {/* High-Visibility Onscreen Alert Banner */}
             {isAlarmShowing ? (
-              <div className="pointer-events-none absolute top-20 left-1/2 -translate-x-1/2 flex items-center gap-3 rounded-lg border border-red-400/60 bg-red-700/95 px-4 py-2.5 shadow-lg">
-                <AlertTriangle className="h-5 w-5 shrink-0 text-white" />
+              <div
+                className={`pointer-events-none absolute top-20 left-1/2 -translate-x-1/2 flex items-center gap-3 rounded-lg border px-4 py-2.5 shadow-lg ${
+                  isCautionOnly
+                    ? 'border-amber-300/70 bg-amber-500/95 text-slate-950'
+                    : 'border-red-400/70 bg-red-700/95 text-white'
+                }`}
+              >
+                <AlertTriangle className="h-5 w-5 shrink-0" />
                 <div>
-                  <div className="text-xs font-bold tracking-wide text-white">
-                    {snapshot.activeAlertEvent?.isImmediateDanger || testAlarmActive
+                  <div className="text-xs font-bold tracking-wide">
+                    {testAlarmActive
                       ? 'IMMEDIATE COLLISION DANGER'
-                      : 'RAPID CLOSURE ALARM'}
+                      : isImminentBrakeActive
+                      ? 'IMMINENT DANGER · BRAKE LIGHTS CLOSE'
+                      : isCautionOnly
+                      ? 'CAUTION · FAST CLOSURE (FAR)'
+                      : 'IMMEDIATE COLLISION DANGER'}
                   </div>
-                  <div className="font-mono text-xs tabular-nums text-red-100">
-                    {snapshot.activeAlertEvent
-                      ? `Track #${snapshot.activeAlertEvent.trackId} · R${snapshot.activeAlertEvent.fromRung} → R${snapshot.activeAlertEvent.toRung} in ${snapshot.activeAlertEvent.crossingTimeSec.toFixed(2)}s (≤ ${snapshot.activeAlertEvent.thresholdSec.toFixed(2)}s)`
+                  <div
+                    className={`font-mono text-xs tabular-nums ${
+                      isCautionOnly ? 'text-slate-900' : 'text-red-100'
+                    }`}
+                  >
+                    {isImminentBrakeActive && snapshot.activeBrakeEvent
+                      ? `Track #${snapshot.activeBrakeEvent.trackId} braking in ${snapshot.activeBrakeEvent.rungLabel} (+${Math.round(snapshot.activeBrakeEvent.intensityDelta * 100)}%) · Max Siren`
+                      : snapshot.activeAlertEvent
+                      ? `Track #${snapshot.activeAlertEvent.trackId} broke ${snapshot.activeAlertEvent.rungsBroken} rungs (R${snapshot.activeAlertEvent.fromRung} → R${snapshot.activeAlertEvent.toRung}) at ${snapshot.activeAlertEvent.crossingTimeSec.toFixed(2)}s/rung`
                       : 'Manual test alarm triggered'}
                   </div>
                 </div>
@@ -681,10 +718,10 @@ export const HudSimulator: React.FC = () => {
                 <div className="pointer-events-none absolute top-20 left-1/2 -translate-x-1/2 flex items-center gap-3 rounded-lg border border-amber-400/70 bg-amber-500/95 px-4 py-2 text-slate-950 shadow-lg">
                   <AlertTriangle className="h-4 w-4 shrink-0" />
                   <div>
-                    <div className="text-xs font-bold tracking-wide">BRAKE LIGHTS AHEAD</div>
+                    <div className="text-xs font-bold tracking-wide">CAUTION · BRAKE LIGHTS AHEAD</div>
                     <div className="font-mono text-[11px] tabular-nums text-slate-900">
                       {snapshot.activeBrakeEvent
-                        ? `Track #${snapshot.activeBrakeEvent.trackId} rear lights brightened (+${Math.round(snapshot.activeBrakeEvent.intensityDelta * 100)}%) · 2 Fast Beeps`
+                        ? `Track #${snapshot.activeBrakeEvent.trackId} (${snapshot.activeBrakeEvent.rungLabel}) brightened (+${Math.round(snapshot.activeBrakeEvent.intensityDelta * 100)}%) · 2 Fast Beeps`
                         : 'Lead vehicle braking'}
                     </div>
                   </div>
@@ -729,11 +766,11 @@ export const HudSimulator: React.FC = () => {
             )}
           </div>
 
-          {/* Live 6-Rung Logarithmic Scale Ladder Bar */}
+          {/* Live 10-Rung Logarithmic Scale Ladder Bar */}
           <div className="mt-4 rounded-xl border border-slate-800 bg-[#0D111A] p-4">
             <div className="mb-3 flex flex-wrap items-center justify-between gap-2 text-xs">
               <span className="font-semibold text-slate-200">
-                6-Rung Logarithmic Perspective Scale Ladder
+                10-Rung Logarithmic Perspective Scale Ladder (2+ Fast Crossings to Alarm)
               </span>
               <span className="font-mono tabular-nums text-slate-400">
                 {snapshot.activeCorridorDiagonal !== null
@@ -742,26 +779,37 @@ export const HudSimulator: React.FC = () => {
               </span>
             </div>
 
-            <div className="grid grid-cols-3 gap-2 sm:grid-cols-6">
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
               {SCALE_RUNGS.map((rung, idx) => {
                 const isReached = snapshot.activeCorridorRungIndex >= idx;
                 const isCurrent = snapshot.activeCorridorRungIndex === idx;
-                const isAlertRung = isCurrent && isAlarmShowing;
+                const isBreakingOrAlarm =
+                  isCurrent &&
+                  (isAlarmShowing || snapshot.activeCorridorBoxState === 'BOUNDARY_CROSSING');
                 return (
                   <div
                     key={rung.number}
                     className={`rounded-lg border px-2.5 py-2 transition-colors ${
-                      isAlertRung
+                      isBreakingOrAlarm
                         ? 'border-red-500/80 bg-red-500/15 text-red-200'
                         : isCurrent
-                        ? 'border-emerald-500/70 bg-emerald-500/15 text-emerald-200'
+                        ? rung.isImminentZone
+                          ? 'border-amber-400/70 bg-amber-500/15 text-amber-200'
+                          : 'border-emerald-500/70 bg-emerald-500/15 text-emerald-200'
                         : isReached
-                        ? 'border-emerald-800/60 bg-emerald-950/30 text-slate-300'
+                        ? rung.isImminentZone
+                          ? 'border-amber-800/50 bg-amber-950/25 text-slate-300'
+                          : 'border-emerald-800/60 bg-emerald-950/30 text-slate-300'
                         : 'border-slate-800 bg-[#090C12] text-slate-500'
                     }`}
                   >
                     <div className="flex items-center justify-between text-[11px] font-mono tabular-nums">
-                      <span>R{rung.number}</span>
+                      <span>
+                        R{rung.number}{' '}
+                        <span className={rung.isImminentZone ? 'text-amber-400' : 'text-emerald-400'}>
+                          · {rung.isImminentZone ? 'Near' : 'Far'}
+                        </span>
+                      </span>
                       <span>≥ {rung.minNormalizedDiagonal.toFixed(2)}</span>
                     </div>
                     <div className="mt-0.5 text-xs font-medium truncate">{rung.label}</div>
@@ -871,14 +919,18 @@ export const HudSimulator: React.FC = () => {
 
             {/* Box Stroke Legend (Text + Color) */}
             <div className="space-y-1.5 border-t border-slate-800/80 pt-4 text-xs text-slate-300">
-              <div className="font-medium text-slate-200">Overlay Signal Key (3px Stroke)</div>
+              <div className="font-medium text-slate-200">Overlay Signal Key (4–5.5px Thick Stroke)</div>
               <div className="flex items-center justify-between text-slate-400">
                 <span>Normal In-Corridor Track</span>
-                <span className="font-mono text-emerald-400">Green 3px</span>
+                <span className="font-mono text-emerald-400">Green 4px</span>
               </div>
               <div className="flex items-center justify-between text-slate-400">
-                <span>Rung Crossing / Fast Closure</span>
-                <span className="font-mono text-red-400">Red 3px</span>
+                <span>Rung Broken / 2+ Fast Closure</span>
+                <span className="font-mono text-red-400">Red 4.6–5.5px</span>
+              </div>
+              <div className="flex items-center justify-between text-slate-400">
+                <span>Near (R6–10) vs Far (R1–5)</span>
+                <span className="font-mono text-amber-400">Imminent / Caution</span>
               </div>
               <div className="flex items-center justify-between text-slate-400">
                 <span>Outside Center Corridor</span>
@@ -1031,21 +1083,25 @@ function drawHudOverlay(
   h: number,
   corridorHalfWidth: number,
   tracks: TrackerSnapshot['tracks'],
+  activeCorridorRungIndex: number,
+  activeCorridorBoxState: TrackerSnapshot['activeCorridorBoxState'],
   isAlarmActive: boolean
 ): void {
   const leftGuideX = (0.5 - corridorHalfWidth) * w;
   const rightGuideX = (0.5 + corridorHalfWidth) * w;
+  const centerX = w * 0.5;
+  const centerY = h * 0.50;
 
   // Subtle shaded out-of-corridor margins
   ctx.fillStyle = 'rgba(2, 6, 23, 0.25)';
   ctx.fillRect(0, 0, leftGuideX, h);
   ctx.fillRect(rightGuideX, 0, w - rightGuideX, h);
 
-  // Subtle vertical corridor guides
+  // Thickened vertical corridor guides
   ctx.save();
-  ctx.strokeStyle = isAlarmActive ? 'rgba(239, 68, 68, 0.75)' : 'rgba(226, 232, 240, 0.5)';
-  ctx.lineWidth = 1.5;
-  ctx.setLineDash([10, 8]);
+  ctx.strokeStyle = isAlarmActive ? 'rgba(239, 68, 68, 0.85)' : 'rgba(226, 232, 240, 0.58)';
+  ctx.lineWidth = 2.5;
+  ctx.setLineDash([12, 8]);
   ctx.beginPath();
   ctx.moveTo(leftGuideX, 0);
   ctx.lineTo(leftGuideX, h);
@@ -1053,16 +1109,40 @@ function drawHudOverlay(
   ctx.lineTo(rightGuideX, h);
   ctx.stroke();
 
-  // Center reticle
+  // Concentric 10-rung logarithmic reference ladder centered in the corridor
   ctx.setLineDash([]);
-  ctx.strokeStyle = 'rgba(148, 163, 184, 0.3)';
-  ctx.beginPath();
-  ctx.moveTo(w * 0.5, h * 0.36);
-  ctx.lineTo(w * 0.5, h * 0.64);
-  ctx.stroke();
+  const frameDiag = Math.hypot(w, h);
+  const isBreakingOrAlarm =
+    activeCorridorBoxState === 'BOUNDARY_CROSSING' ||
+    activeCorridorBoxState === 'ALARM' ||
+    isAlarmActive;
+
+  for (let i = 0; i < SCALE_RUNGS.length; i++) {
+    const rung = SCALE_RUNGS[i];
+    const diagPx = rung.minNormalizedDiagonal * frameDiag;
+    const rH = diagPx * 0.604;
+    const rW = rH * 1.32;
+    const rLeft = centerX - rW * 0.5;
+    const rTop = centerY - rH * 0.5;
+    const isCurrentRung = i === activeCorridorRungIndex;
+
+    if (isCurrentRung && isBreakingOrAlarm) {
+      ctx.strokeStyle = 'rgba(239, 68, 68, 0.92)';
+    } else if (isCurrentRung) {
+      ctx.strokeStyle = 'rgba(34, 197, 94, 0.78)';
+    } else if (rung.isImminentZone && isAlarmActive) {
+      ctx.strokeStyle = 'rgba(239, 68, 68, 0.34)';
+    } else if (rung.isImminentZone) {
+      ctx.strokeStyle = 'rgba(245, 158, 11, 0.22)';
+    } else {
+      ctx.strokeStyle = 'rgba(34, 197, 94, 0.22)';
+    }
+    ctx.lineWidth = isCurrentRung ? 3.5 : 2;
+    ctx.strokeRect(rLeft, rTop, rW, rH);
+  }
   ctx.restore();
 
-  // Bounding boxes with exact 3px stroke width
+  // Thick high-visibility bounding boxes
   ctx.font = '600 12px "JetBrains Mono", monospace';
   for (const track of tracks) {
     const x = track.boundingBox.left * w;
@@ -1070,20 +1150,27 @@ function drawHudOverlay(
     const bw = (track.boundingBox.right - track.boundingBox.left) * w;
     const bh = (track.boundingBox.bottom - track.boundingBox.top) * h;
 
-    let strokeColor = '#22C55E'; // Green default in corridor
+    let strokeColor = '#22C55E';
     let labelBg = 'rgba(21, 128, 61, 0.88)';
     let labelTextColor = '#FFFFFF';
+    let strokeWidth = 4;
 
     if (track.boxState === 'OFF_CORRIDOR') {
-      strokeColor = 'rgba(148, 163, 184, 0.45)';
+      strokeColor = 'rgba(148, 163, 184, 0.5)';
       labelBg = 'rgba(15, 23, 42, 0.62)';
-      labelTextColor = 'rgba(203, 213, 225, 0.75)';
-    } else if (track.boxState === 'BOUNDARY_CROSSING' || track.boxState === 'ALARM') {
+      labelTextColor = 'rgba(203, 213, 225, 0.78)';
+      strokeWidth = 2.5;
+    } else if (track.boxState === 'ALARM') {
+      strokeColor = '#EF4444';
+      labelBg = 'rgba(185, 28, 28, 0.94)';
+      strokeWidth = 5.5;
+    } else if (track.boxState === 'BOUNDARY_CROSSING') {
       strokeColor = '#EF4444';
       labelBg = 'rgba(185, 28, 28, 0.92)';
+      strokeWidth = 4.6;
     }
 
-    ctx.lineWidth = 3;
+    ctx.lineWidth = strokeWidth;
     ctx.strokeStyle = strokeColor;
     ctx.strokeRect(x, y, bw, bh);
 

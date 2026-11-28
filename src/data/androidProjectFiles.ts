@@ -38,7 +38,7 @@ export const ANDROID_PROJECT_FILES: AndroidSourceFile[] = [
     path: 'tracking/CorridorClosureTracker.kt',
     zipPath: 'VehicleClosureRate/app/src/main/java/com/vehicleclosurerate/tracking/CorridorClosureTracker.kt',
     layer: 'Tracking',
-    summary: 'IoU + center-distance ID tracker, center-corridor gate, upward rung crossing timer, 3.0s stale reset, debounce & cooldown.',
+    summary: 'IoU + center-distance ID tracker, center-corridor gate, 2-rung fast-crossing confirmation, Caution/Imminent tiers, and 3.0s stale reset.',
     content: corridorClosureTrackerKt,
   },
   {
@@ -46,7 +46,7 @@ export const ANDROID_PROJECT_FILES: AndroidSourceFile[] = [
     path: 'tracking/ScaleLadder.kt',
     zipPath: 'VehicleClosureRate/app/src/main/java/com/vehicleclosurerate/tracking/ScaleLadder.kt',
     layer: 'Tracking',
-    summary: '6-rung logarithmic scale ladder (0.06 to 0.68) and scale-invariant normalized diagonal helper.',
+    summary: '10-rung logarithmic scale ladder (0.06 to 0.68) with Far Caution (R1–R5) vs Near Imminent (R6–R10) proximity zones.',
     content: scaleLadderKt,
   },
   {
@@ -78,7 +78,7 @@ export const ANDROID_PROJECT_FILES: AndroidSourceFile[] = [
     path: 'alert/ClosureAlertManager.kt',
     zipPath: 'VehicleClosureRate/app/src/main/java/com/vehicleclosurerate/alert/ClosureAlertManager.kt',
     layer: 'Alert',
-    summary: 'Alarm stream ToneGenerator, Vibrator haptic pulse, optional TTS voice warning, mute toggle & test alarm.',
+    summary: 'Soft-clipped 2.4–3.1 kHz AudioTrack siren with LoudnessEnhancer DSP boost, 2 fast C6 brake beeps, Vibrator haptics, and optional TTS.',
     content: closureAlertManagerKt,
   },
   {
@@ -86,7 +86,7 @@ export const ANDROID_PROJECT_FILES: AndroidSourceFile[] = [
     path: 'ui/HudOverlayCanvas.kt',
     zipPath: 'VehicleClosureRate/app/src/main/java/com/vehicleclosurerate/ui/HudOverlayCanvas.kt',
     layer: 'Compose UI',
-    summary: 'Compose Canvas drawing vertical corridor guides, 3-pixel green/red bounding boxes, Track IDs, and pulsing red border.',
+    summary: 'Compose Canvas drawing corridor guides, concentric 10-rung ladder frames, thick 4–5.5dp green/red boxes, and pulsing red border.',
     content: hudOverlayCanvasKt,
   },
   {
@@ -198,7 +198,7 @@ export const ANDROID_PROJECT_FILES: AndroidSourceFile[] = [
     path: 'app/src/test/.../CorridorClosureTrackerTest.kt',
     zipPath: 'VehicleClosureRate/app/src/test/java/com/vehicleclosurerate/CorridorClosureTrackerTest.kt',
     layer: 'Tracking',
-    summary: 'JVM unit tests verifying 6-rung ladder, corridor gate, 3.0s stale timer reset, and Capture Fastest Pass.',
+    summary: 'JVM unit tests verifying 10-rung ladder, 2-crossing rule, Caution/Imminent escalation, corridor gate, and 3.0s stale reset.',
     content: trackerTestKt,
   },
   {

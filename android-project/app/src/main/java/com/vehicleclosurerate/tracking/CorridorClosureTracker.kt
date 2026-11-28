@@ -31,6 +31,11 @@ enum class TrackBoxState {
     OFF_CORRIDOR
 }
 
+enum class AlertSeverity {
+    CAUTION,
+    IMMINENT
+}
+
 data class TrackedVehicle(
     val trackId: Int,
     val boundingBox: NormRect,
@@ -49,8 +54,10 @@ data class ClosureAlertEvent(
     val trackId: Int,
     val fromRung: Int,
     val toRung: Int,
+    val rungsBroken: Int,
     val crossingTimeSec: Float,
     val thresholdSec: Float,
+    val severity: AlertSeverity,
     val isImmediateDanger: Boolean,
     val timestampNs: Long
 )
@@ -59,18 +66,21 @@ data class BrakeLightEvent(
     val trackId: Int,
     val intensityDelta: Float,
     val currentIntensity: Float,
+    val isImminentProximity: Boolean,
+    val rungLabel: String,
     val timestampNs: Long
 )
 
 data class ClosureTrackerConfig(
     val corridorHalfWidth: Float = 0.16f,
     val speedThresholdSec: Float = 0.45f,
+    val requiredFastCrossings: Int = 2,
     val staleRungTimeoutNs: Long = 3_000_000_000L,
     val alertCooldownNs: Long = 900_000_000L,
     val brakeBeepCooldownNs: Long = 2_500_000_000L,
     val boundaryHighlightNs: Long = 900_000_000L,
-    val alarmBannerHoldNs: Long = 1_400_000_000L,
-    val brakeBannerHoldNs: Long = 1_200_000_000L,
+    val alarmBannerHoldNs: Long = 1_500_000_000L,
+    val brakeBannerHoldNs: Long = 1_300_000_000L,
     val trackExpirationNs: Long = 650_000_000L,
     val emaAlpha: Float = 0.35f,
     val minDebounceFrames: Int = 2
@@ -79,7 +89,9 @@ data class ClosureTrackerConfig(
 data class TrackerSnapshot(
     val tracks: List<TrackedVehicle>,
     val fastestRecentCrossingSec: Float?,
+    val activeCorridorRungIndex: Int,
     val activeCorridorRungLabel: String?,
+    val activeCorridorBoxState: TrackBoxState?,
     val activeRungTimerSec: Float?,
     val isAlarmActive: Boolean,
     val activeAlertEvent: ClosureAlertEvent?,
@@ -93,8 +105,10 @@ data class TrackerSnapshot(
 /**
  * Maintains multi-frame vehicle track IDs using IoU + center-distance association,
  * filters to the configurable center corridor ("directly in front" rule),
- * tracks upward crossings across the 6-rung logarithmic scale ladder using
- * monotonic sensor timestamps, and triggers debounced closure alerts.
+ * tracks upward crossings across the 10-rung logarithmic scale ladder,
+ * requires 2+ fast boundary crossings (or a multi-rung jump) before firing a closure alert,
+ * and escalates severity from Caution (far) to Imminent (near/closest) for both
+ * rapid closure and brake-light activation.
  */
 class CorridorClosureTracker(
     initialConfig: ClosureTrackerConfig = ClosureTrackerConfig()
@@ -123,6 +137,9 @@ class CorridorClosureTracker(
         var inCorridor: Boolean,
         var currentRungIndex: Int,
         var rungEntryNs: Long?,
+        var recentFastCrossCount: Int,
+        var lastFastCrossNs: Long,
+        var firstFastCrossRung: Int,
         var upwardExpansionFrames: Int,
         var previousSmoothedDiagonal: Float,
         var boundaryCrossedUntilNs: Long,
@@ -230,7 +247,7 @@ class CorridorClosureTracker(
             track.smoothedDiagonal = smoothed
             track.lastSeenNs = timestampNs
 
-            if (smoothed > prevDiag + 0.0015f) {
+            if (smoothed > prevDiag + 0.0012f) {
                 track.upwardExpansionFrames++
             } else if (smoothed < prevDiag - 0.003f) {
                 track.upwardExpansionFrames = 0
@@ -269,6 +286,9 @@ class CorridorClosureTracker(
                         inCorridor = inside,
                         currentRungIndex = if (inside) rung else -1,
                         rungEntryNs = if (inside && rung >= 0) timestampNs else null,
+                        recentFastCrossCount = 0,
+                        lastFastCrossNs = -1L,
+                        firstFastCrossRung = -1,
                         upwardExpansionFrames = 0,
                         previousSmoothedDiagonal = diag,
                         boundaryCrossedUntilNs = -1L,
@@ -294,20 +314,22 @@ class CorridorClosureTracker(
 
         // 5. Build immutable UI snapshot
         var primaryInCorridorTrack: InternalTrack? = null
+        var primaryTrackState: TrackBoxState? = null
         val uiTracks = internalTracks.map { t ->
-            if (t.inCorridor) {
-                if (primaryInCorridorTrack == null ||
-                    t.smoothedDiagonal > primaryInCorridorTrack!!.smoothedDiagonal
-                ) {
-                    primaryInCorridorTrack = t
-                }
-            }
-
             val state = when {
                 !t.inCorridor -> TrackBoxState.OFF_CORRIDOR
                 timestampNs <= t.alertHighlightedUntilNs -> TrackBoxState.ALARM
                 timestampNs <= t.boundaryCrossedUntilNs -> TrackBoxState.BOUNDARY_CROSSING
                 else -> TrackBoxState.NORMAL
+            }
+
+            if (t.inCorridor) {
+                if (primaryInCorridorTrack == null ||
+                    t.smoothedDiagonal > primaryInCorridorTrack!!.smoothedDiagonal
+                ) {
+                    primaryInCorridorTrack = t
+                    primaryTrackState = state
+                }
             }
 
             val elapsedSec = t.rungEntryNs?.let { entryNs ->
@@ -336,9 +358,11 @@ class CorridorClosureTracker(
         return TrackerSnapshot(
             tracks = uiTracks,
             fastestRecentCrossingSec = fastestRecentCrossingSec,
+            activeCorridorRungIndex = primaryInCorridorTrack?.currentRungIndex ?: -1,
             activeCorridorRungLabel = primaryInCorridorTrack?.let {
                 ScaleLadder.labelForIndex(it.currentRungIndex)
             },
+            activeCorridorBoxState = primaryTrackState,
             activeRungTimerSec = activeRungElapsed,
             isAlarmActive = alarmActive,
             activeAlertEvent = activeAlertEvent,
@@ -376,14 +400,21 @@ class CorridorClosureTracker(
             val cooldownElapsed = track.lastBrakeBeepNs < 0L ||
                 (timestampNs - track.lastBrakeBeepNs) >= config.brakeBeepCooldownNs
             if (track.brakeConfirmFrames >= 2 && cooldownElapsed) {
+                val imminent = ScaleLadder.isImminentProximity(track.currentRungIndex)
                 track.lastBrakeBeepNs = timestampNs
                 track.brakeConfirmFrames = 0
                 track.baselineTaillightIntensity = rawIntensity
+                track.boundaryCrossedUntilNs = timestampNs + config.boundaryHighlightNs
+                if (imminent) {
+                    track.alertHighlightedUntilNs = timestampNs + config.alarmBannerHoldNs
+                }
                 brakeAlertActiveUntilNs = timestampNs + config.brakeBannerHoldNs
                 val event = BrakeLightEvent(
                     trackId = track.id,
                     intensityDelta = delta,
                     currentIntensity = rawIntensity,
+                    isImminentProximity = imminent,
+                    rungLabel = ScaleLadder.labelForIndex(track.currentRungIndex),
                     timestampNs = timestampNs
                 )
                 activeBrakeEvent = event
@@ -403,11 +434,14 @@ class CorridorClosureTracker(
         val centerX = track.box.centerX()
         val nowInCorridor = abs(centerX - 0.5f) <= config.corridorHalfWidth
 
-        // Reset active rung timer immediately if vehicle leaves center corridor
+        // Reset active rung timers immediately if vehicle leaves center corridor
         if (!nowInCorridor) {
             track.inCorridor = false
             track.currentRungIndex = -1
             track.rungEntryNs = null
+            track.recentFastCrossCount = 0
+            track.lastFastCrossNs = -1L
+            track.firstFastCrossRung = -1
             track.boundaryCrossedUntilNs = -1L
             track.alertHighlightedUntilNs = -1L
             return null
@@ -420,21 +454,34 @@ class CorridorClosureTracker(
             track.inCorridor = true
             track.currentRungIndex = newRung
             track.rungEntryNs = if (newRung >= 0) timestampNs else null
+            track.recentFastCrossCount = 0
+            track.lastFastCrossNs = -1L
+            track.firstFastCrossRung = -1
             return null
         }
 
-        // Check stale rung timer reset (> 3.0s lingering on same rung)
-        // Clear to null so an eventual step into the next rung starts fresh instead of using a stale timestamp
+        // Reset stale rung timer (> 3.0s lingering on same rung)
         val entryNs = track.rungEntryNs
         if (entryNs != null && (timestampNs - entryNs) > config.staleRungTimeoutNs) {
             track.rungEntryNs = null
+            track.recentFastCrossCount = 0
+            track.lastFastCrossNs = -1L
+            track.firstFastCrossRung = -1
+        }
+
+        // Expire fast-crossing streak if gap between crossings exceeds sliding window
+        val fastWindowNs = ((config.speedThresholdSec * 2.2f).coerceAtLeast(1.2f) * 1_000_000_000f).toLong()
+        if (track.lastFastCrossNs >= 0L && (timestampNs - track.lastFastCrossNs) > fastWindowNs) {
+            track.recentFastCrossCount = 0
+            track.lastFastCrossNs = -1L
+            track.firstFastCrossRung = -1
         }
 
         val prevRung = track.currentRungIndex
         var triggeredAlert: ClosureAlertEvent? = null
 
         if (newRung > prevRung) {
-            // Upward crossing into new scale rung
+            // Upward crossing into new scale rung: highlight box red immediately as visual cue
             track.boundaryCrossedUntilNs = timestampNs + config.boundaryHighlightNs
 
             if (prevRung >= 0 && track.rungEntryNs != null) {
@@ -460,26 +507,49 @@ class CorridorClosureTracker(
                     val persistenceMet = track.upwardExpansionFrames >= config.minDebounceFrames || stepsCrossed > 1
                     val cooldownElapsed = lastGlobalAlertNs < 0L || (timestampNs - lastGlobalAlertNs) >= config.alertCooldownNs
 
-                    if (perStepSec <= config.speedThresholdSec && persistenceMet && cooldownElapsed) {
-                        val toRungNumber = newRung + 1
-                        val immediateDanger = toRungNumber >= 4 ||
-                            perStepSec <= (config.speedThresholdSec * 0.6f) ||
-                            stepsCrossed > 1
+                    if (perStepSec <= config.speedThresholdSec && persistenceMet) {
+                        if (track.recentFastCrossCount == 0) {
+                            track.firstFastCrossRung = prevRung + 1
+                        }
+                        track.recentFastCrossCount += stepsCrossed
+                        track.lastFastCrossNs = timestampNs
 
-                        lastGlobalAlertNs = timestampNs
-                        alarmActiveUntilNs = timestampNs + config.alarmBannerHoldNs
-                        track.alertHighlightedUntilNs = timestampNs + config.alarmBannerHoldNs
-                        val event = ClosureAlertEvent(
-                            trackId = track.id,
-                            fromRung = prevRung + 1,
-                            toRung = toRungNumber,
-                            crossingTimeSec = perStepSec,
-                            thresholdSec = config.speedThresholdSec,
-                            isImmediateDanger = immediateDanger,
-                            timestampNs = timestampNs
-                        )
-                        activeAlertEvent = event
-                        triggeredAlert = event
+                        val requiredCount = config.requiredFastCrossings.coerceAtLeast(1)
+                        if (track.recentFastCrossCount >= requiredCount && cooldownElapsed) {
+                            val nearProximity = ScaleLadder.isImminentProximity(newRung)
+                            val severeSpeed = perStepSec <= (config.speedThresholdSec * 0.55f)
+                            val imminent = nearProximity || (severeSpeed && newRung >= 4)
+
+                            val severity = if (imminent) AlertSeverity.IMMINENT else AlertSeverity.CAUTION
+                            val rungsBroken = track.recentFastCrossCount
+                            val startRung = if (track.firstFastCrossRung > 0) track.firstFastCrossRung else prevRung + 1
+
+                            lastGlobalAlertNs = timestampNs
+                            alarmActiveUntilNs = timestampNs + config.alarmBannerHoldNs
+                            track.alertHighlightedUntilNs = timestampNs + config.alarmBannerHoldNs
+                            track.recentFastCrossCount = 0
+                            track.lastFastCrossNs = -1L
+                            track.firstFastCrossRung = -1
+
+                            val event = ClosureAlertEvent(
+                                trackId = track.id,
+                                fromRung = startRung,
+                                toRung = newRung + 1,
+                                rungsBroken = rungsBroken,
+                                crossingTimeSec = perStepSec,
+                                thresholdSec = config.speedThresholdSec,
+                                severity = severity,
+                                isImmediateDanger = imminent,
+                                timestampNs = timestampNs
+                            )
+                            activeAlertEvent = event
+                            triggeredAlert = event
+                        }
+                    } else if (perStepSec > config.speedThresholdSec) {
+                        // Slow crossing breaks the fast streak
+                        track.recentFastCrossCount = 0
+                        track.lastFastCrossNs = -1L
+                        track.firstFastCrossRung = -1
                     }
                 }
             }
@@ -487,9 +557,12 @@ class CorridorClosureTracker(
             track.currentRungIndex = newRung
             track.rungEntryNs = timestampNs
         } else if (newRung < prevRung) {
-            // Car shrank / pulled away: reset stale timer
+            // Car shrank / pulled away: reset rung and fast-crossing timers
             track.currentRungIndex = newRung
             track.rungEntryNs = null
+            track.recentFastCrossCount = 0
+            track.lastFastCrossNs = -1L
+            track.firstFastCrossRung = -1
         }
 
         return triggeredAlert

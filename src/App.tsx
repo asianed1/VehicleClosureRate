@@ -74,14 +74,14 @@ export default function App() {
         {/* Interactive Live CameraX HUD Simulator */}
         <HudSimulator />
 
-        {/* Logarithmic 6-Rung Scale Ladder Specification */}
+        {/* Logarithmic 10-Rung Scale Ladder Specification */}
         <section id="scale-ladder" className="mx-auto max-w-7xl px-4 py-10 sm:px-6 lg:px-8 border-t border-slate-800/80">
           <div className="mb-6 max-w-3xl">
             <h2 className="text-xl font-semibold tracking-tight text-slate-100 sm:text-2xl">
-              Logarithmic 6-Rung Perspective Scale Ladder
+              Logarithmic 10-Rung Perspective Scale Ladder
             </h2>
             <p className="mt-1.5 text-sm leading-relaxed text-slate-400">
-              Because apparent bounding-box size grows inversely with distance, a geometrically spaced ~1.6× ladder keeps adjacent rung crossings proportional across far and near approaches.
+              Ten ~1.31× geometric rungs span 0.06–0.68 of the frame diagonal. Crossing one rung highlights the target box red immediately; breaking 2+ rungs faster than threshold sounds Caution in the Far band (R1–R5) or max-volume Imminent Collision Danger in the Near band (R6–R10).
             </p>
           </div>
 
@@ -91,6 +91,7 @@ export default function App() {
                 <tr>
                   <th className="px-4 py-3">Rung</th>
                   <th className="px-4 py-3">Range Band</th>
+                  <th className="px-4 py-3">Alert Zone</th>
                   <th className="px-4 py-3">Min Frame Diagonal</th>
                   <th className="px-4 py-3">Timer Behavior</th>
                 </tr>
@@ -102,13 +103,20 @@ export default function App() {
                       Rung {rung.number}
                     </td>
                     <td className="px-4 py-3 font-medium text-slate-100">{rung.label}</td>
+                    <td className="px-4 py-3 font-mono text-xs">
+                      <span className={rung.isImminentZone ? 'text-red-400' : 'text-amber-300'}>
+                        {rung.isImminentZone ? 'Imminent (Near)' : 'Caution (Far)'}
+                      </span>
+                    </td>
                     <td className="px-4 py-3 font-mono tabular-nums">
-                      {rung.minNormalizedDiagonal.toFixed(2)} ({Math.round(rung.minNormalizedDiagonal * 100)}%)
+                      {rung.minNormalizedDiagonal.toFixed(3)} ({(rung.minNormalizedDiagonal * 100).toFixed(1)}%)
                     </td>
                     <td className="px-4 py-3 text-slate-400">
                       {idx === 0
                         ? 'Starts rung timer t₁ on upward entry inside center corridor'
-                        : `Measures (t${rung.number} − t${rung.number - 1}) vs slider threshold; resets after 3.0s idle`}
+                        : `Measures (t${rung.number} − t${rung.number - 1}); 2+ fast breaks fire ${
+                            rung.isImminentZone ? 'Imminent Siren' : 'Caution'
+                          }; resets after 3.0s idle`}
                     </td>
                   </tr>
                 ))}
@@ -145,9 +153,9 @@ export default function App() {
 
             <div className="rounded-xl border border-slate-800 bg-[#0D111A] p-5">
               <div className="text-xs font-medium text-emerald-400">03 · Visual &amp; Audio Alert</div>
-              <h3 className="mt-1.5 text-base font-semibold text-slate-100">Debounced FCW &amp; Brake Alerts</h3>
+              <h3 className="mt-1.5 text-base font-semibold text-slate-100">Tiered FCW &amp; Brake Alerts</h3>
               <p className="mt-2 text-xs leading-relaxed text-slate-400">
-                Pairs a 0 dBFS alarm-stream AudioTrack siren (bypassing media/ringer volume on immediate danger) with two fast brake-light beeps, Vibrator haptics, optional TTS, red 3px boxes, and a pulsing red border.
+                Pairs a soft-clipped 2.4–3.1 kHz LoudnessEnhancer AudioTrack siren (escalating to max SPL on Near-zone closure or close brake lights) with 2 fast C6 beeps on far braking, Vibrator haptics, thick 4–5.5dp boxes, and concentric ladder rings.
               </p>
             </div>
 

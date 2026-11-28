@@ -65,6 +65,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.vehicleclosurerate.R
 import com.vehicleclosurerate.alert.ClosureAlertManager
+import com.vehicleclosurerate.tracking.AlertSeverity
 import com.vehicleclosurerate.tracking.ClosureTrackerConfig
 import com.vehicleclosurerate.tracking.CorridorClosureTracker
 import com.vehicleclosurerate.tracking.TrackerSnapshot
@@ -116,7 +117,9 @@ fun VehicleClosureScreen() {
             TrackerSnapshot(
                 tracks = emptyList(),
                 fastestRecentCrossingSec = null,
+                activeCorridorRungIndex = -1,
                 activeCorridorRungLabel = null,
+                activeCorridorBoxState = null,
                 activeRungTimerSec = null,
                 isAlarmActive = false,
                 activeAlertEvent = null,
@@ -224,10 +227,18 @@ fun VehicleClosureScreen() {
                 frameHeight = h
                 isNightActive = nightOn
                 val closureAlert = newSnapshot.newlyTriggeredAlert
+                val brakeAlert = newSnapshot.newlyTriggeredBrakeAlert
                 if (closureAlert != null) {
                     alertManager.triggerFastClosureAlarm(isImmediateDanger = closureAlert.isImmediateDanger)
-                } else if (newSnapshot.newlyTriggeredBrakeAlert != null) {
-                    alertManager.triggerBrakeLightBeep()
+                } else if (brakeAlert != null) {
+                    if (brakeAlert.isImminentProximity) {
+                        alertManager.triggerFastClosureAlarm(
+                            isImmediateDanger = true,
+                            voicePhraseOverride = "Brake now! Vehicle close"
+                        )
+                    } else {
+                        alertManager.triggerBrakeLightBeep()
+                    }
                 }
             },
             onDetectorError = { err -> detectorError = err }
@@ -249,7 +260,9 @@ fun VehicleClosureScreen() {
         }
     }
 
-    val isAlarmShowing = snapshot.isAlarmActive || testAlarmActive
+    val isImminentBrakeActive = snapshot.isBrakeAlertActive &&
+        (snapshot.activeBrakeEvent?.isImminentProximity == true)
+    val isAlarmShowing = snapshot.isAlarmActive || isImminentBrakeActive || testAlarmActive
 
     Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
         // Full-screen CameraX live preview
@@ -258,12 +271,14 @@ fun VehicleClosureScreen() {
             modifier = Modifier.fillMaxSize()
         )
 
-        // Graphic overlay: corridor guides + 3px green/red boxes + alarm border
+        // Graphic overlay: corridor guides + 10-rung concentric ladder + thick green/red boxes + alarm border
         HudOverlayCanvas(
             tracks = snapshot.tracks,
             frameWidth = frameWidth,
             frameHeight = frameHeight,
             corridorHalfWidth = corridorHalfWidth,
+            activeCorridorRungIndex = snapshot.activeCorridorRungIndex,
+            activeCorridorBoxState = snapshot.activeCorridorBoxState,
             isAlarmActive = isAlarmShowing,
             modifier = Modifier.fillMaxSize()
         )
@@ -364,10 +379,17 @@ fun VehicleClosureScreen() {
             }
 
             if (isAlarmShowing) {
+                val isCautionOnly = !testAlarmActive &&
+                    !isImminentBrakeActive &&
+                    snapshot.activeAlertEvent?.severity == AlertSeverity.CAUTION
+                val bannerColor = if (isCautionOnly) Color(0xEED97706) else Color(0xEEB91C1C)
+                val textColor = if (isCautionOnly) Color.Black else Color.White
+                val subTextColor = if (isCautionOnly) Color(0xFF1E293B) else Color(0xFFFEE2E2)
+
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .background(Color(0xEEB91C1C), RoundedCornerShape(12.dp))
+                        .background(bannerColor, RoundedCornerShape(12.dp))
                         .padding(horizontal = 14.dp, vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -375,30 +397,41 @@ fun VehicleClosureScreen() {
                     Icon(
                         imageVector = Icons.Default.Warning,
                         contentDescription = "Closure Alert",
-                        tint = Color.White
+                        tint = textColor
                     )
                     Column {
-                        val bannerTitle = if (snapshot.activeAlertEvent?.isImmediateDanger == true || testAlarmActive) {
-                            "IMMEDIATE COLLISION DANGER"
-                        } else {
-                            "RAPID CLOSURE ALARM"
+                        val bannerTitle = when {
+                            testAlarmActive -> "IMMEDIATE COLLISION DANGER"
+                            isImminentBrakeActive -> "IMMINENT DANGER · BRAKE LIGHTS CLOSE"
+                            isCautionOnly -> "CAUTION · FAST CLOSURE (FAR)"
+                            else -> "IMMEDIATE COLLISION DANGER"
                         }
                         Text(
                             text = bannerTitle,
-                            color = Color.White,
+                            color = textColor,
                             fontWeight = FontWeight.Bold,
                             fontSize = 15.sp
                         )
-                        val detail = snapshot.activeAlertEvent?.let {
-                            String.format(
-                                Locale.US,
-                                "Track #%d crossed R%d → R%d in %.2fs (≤ %.2fs)",
-                                it.trackId, it.fromRung, it.toRung, it.crossingTimeSec, it.thresholdSec
-                            )
-                        } ?: "Test closure alarm triggered"
+                        val detail = when {
+                            isImminentBrakeActive -> snapshot.activeBrakeEvent?.let {
+                                String.format(
+                                    Locale.US,
+                                    "Track #%d braking in %s (+%.0f%%) · Max Siren",
+                                    it.trackId, it.rungLabel, it.intensityDelta * 100f
+                                )
+                            } ?: "Close lead vehicle braking"
+                            snapshot.activeAlertEvent != null -> snapshot.activeAlertEvent!!.let {
+                                String.format(
+                                    Locale.US,
+                                    "Track #%d broke %d rungs (R%d → R%d) at %.2fs/rung",
+                                    it.trackId, it.rungsBroken, it.fromRung, it.toRung, it.crossingTimeSec
+                                )
+                            }
+                            else -> "Test collision alarm triggered"
+                        }
                         Text(
                             text = detail,
-                            color = Color(0xFFFEE2E2),
+                            color = subTextColor,
                             fontSize = 12.sp,
                             fontFamily = FontFamily.Monospace
                         )
@@ -420,7 +453,7 @@ fun VehicleClosureScreen() {
                     )
                     Column {
                         Text(
-                            text = "BRAKE LIGHTS AHEAD",
+                            text = "CAUTION · BRAKE LIGHTS AHEAD",
                             color = Color.Black,
                             fontWeight = FontWeight.Bold,
                             fontSize = 14.sp
@@ -428,8 +461,8 @@ fun VehicleClosureScreen() {
                         val detail = snapshot.activeBrakeEvent?.let {
                             String.format(
                                 Locale.US,
-                                "Track #%d rear lights intensified (+%.0f%%) · 2 Fast Beeps",
-                                it.trackId, it.intensityDelta * 100f
+                                "Track #%d (%s) intensified (+%.0f%%) · 2 Fast Beeps",
+                                it.trackId, it.rungLabel, it.intensityDelta * 100f
                             )
                         } ?: "Lead vehicle braking"
                         Text(

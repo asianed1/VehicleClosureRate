@@ -1,4 +1,9 @@
-import { labelForRungIndex, normalizedDiagonal, rungIndexForSize } from './scaleLadder';
+import {
+  isImminentProximity,
+  labelForRungIndex,
+  normalizedDiagonal,
+  rungIndexForSize,
+} from './scaleLadder';
 
 export interface NormRect {
   left: number;
@@ -15,6 +20,7 @@ export interface VehicleDetection {
 }
 
 export type TrackBoxState = 'NORMAL' | 'BOUNDARY_CROSSING' | 'ALARM' | 'OFF_CORRIDOR';
+export type AlertSeverity = 'CAUTION' | 'IMMINENT';
 
 export interface TrackedVehicle {
   trackId: number;
@@ -34,8 +40,10 @@ export interface ClosureAlertEvent {
   trackId: number;
   fromRung: number;
   toRung: number;
+  rungsBroken: number;
   crossingTimeSec: number;
   thresholdSec: number;
+  severity: AlertSeverity;
   isImmediateDanger: boolean;
   timestampMs: number;
 }
@@ -44,12 +52,15 @@ export interface BrakeLightEvent {
   trackId: number;
   intensityDelta: number;
   currentIntensity: number;
+  isImminentProximity: boolean;
+  rungLabel: string;
   timestampMs: number;
 }
 
 export interface ClosureTrackerConfig {
   corridorHalfWidth: number;
   speedThresholdSec: number;
+  requiredFastCrossings: number;
   staleRungTimeoutMs: number;
   alertCooldownMs: number;
   brakeBeepCooldownMs: number;
@@ -64,12 +75,13 @@ export interface ClosureTrackerConfig {
 export const DEFAULT_TRACKER_CONFIG: ClosureTrackerConfig = {
   corridorHalfWidth: 0.16,
   speedThresholdSec: 0.45,
+  requiredFastCrossings: 2,
   staleRungTimeoutMs: 3000,
   alertCooldownMs: 900,
   brakeBeepCooldownMs: 2500,
   boundaryHighlightMs: 900,
-  alarmBannerHoldMs: 1400,
-  brakeBannerHoldMs: 1200,
+  alarmBannerHoldMs: 1500,
+  brakeBannerHoldMs: 1300,
   trackExpirationMs: 650,
   emaAlpha: 0.35,
   minDebounceFrames: 2,
@@ -80,6 +92,7 @@ export interface TrackerSnapshot {
   fastestRecentCrossingSec: number | null;
   activeCorridorRungIndex: number;
   activeCorridorRungLabel: string | null;
+  activeCorridorBoxState: TrackBoxState | null;
   activeCorridorDiagonal: number | null;
   activeRungTimerSec: number | null;
   isAlarmActive: boolean;
@@ -101,6 +114,9 @@ interface InternalTrack {
   inCorridor: boolean;
   currentRungIndex: number;
   rungEntryMs: number | null;
+  recentFastCrossCount: number;
+  lastFastCrossMs: number;
+  firstFastCrossRung: number;
   upwardExpansionFrames: number;
   previousSmoothedDiagonal: number;
   boundaryCrossedUntilMs: number;
@@ -285,6 +301,9 @@ export class CorridorClosureTracker {
           inCorridor: inside,
           currentRungIndex: inside ? rung : -1,
           rungEntryMs: inside && rung >= 0 ? timestampMs : null,
+          recentFastCrossCount: 0,
+          lastFastCrossMs: -1,
+          firstFastCrossRung: -1,
           upwardExpansionFrames: 0,
           previousSmoothedDiagonal: diag,
           boundaryCrossedUntilMs: -1,
@@ -308,13 +327,8 @@ export class CorridorClosureTracker {
     }
 
     let primaryTrack: InternalTrack | null = null;
+    let primaryBoxState: TrackBoxState | null = null;
     const uiTracks: TrackedVehicle[] = this.internalTracks.map((t) => {
-      if (t.inCorridor) {
-        if (!primaryTrack || t.smoothedDiagonal > primaryTrack.smoothedDiagonal) {
-          primaryTrack = t;
-        }
-      }
-
       let boxState: TrackBoxState = 'NORMAL';
       if (!t.inCorridor) {
         boxState = 'OFF_CORRIDOR';
@@ -322,6 +336,13 @@ export class CorridorClosureTracker {
         boxState = 'ALARM';
       } else if (timestampMs <= t.boundaryCrossedUntilMs) {
         boxState = 'BOUNDARY_CROSSING';
+      }
+
+      if (t.inCorridor) {
+        if (!primaryTrack || t.smoothedDiagonal > primaryTrack.smoothedDiagonal) {
+          primaryTrack = t;
+          primaryBoxState = boxState;
+        }
       }
 
       const activeRungElapsedSec =
@@ -351,6 +372,7 @@ export class CorridorClosureTracker {
       fastestRecentCrossingSec: this.fastestRecentCrossingSec,
       activeCorridorRungIndex: primaryRef ? primaryRef.currentRungIndex : -1,
       activeCorridorRungLabel: primaryRef ? labelForRungIndex(primaryRef.currentRungIndex) : null,
+      activeCorridorBoxState: primaryBoxState,
       activeCorridorDiagonal: primaryRef ? primaryRef.smoothedDiagonal : null,
       activeRungTimerSec:
         primaryRef && primaryRef.rungEntryMs !== null
@@ -393,14 +415,21 @@ export class CorridorClosureTracker {
         track.lastBrakeBeepMs < 0 ||
         timestampMs - track.lastBrakeBeepMs >= this.config.brakeBeepCooldownMs;
       if (track.brakeConfirmFrames >= 2 && cooldownElapsed) {
+        const imminent = isImminentProximity(track.currentRungIndex);
         track.lastBrakeBeepMs = timestampMs;
         track.brakeConfirmFrames = 0;
         track.baselineTaillightIntensity = rawIntensity;
+        track.boundaryCrossedUntilMs = timestampMs + this.config.boundaryHighlightMs;
+        if (imminent) {
+          track.alertHighlightedUntilMs = timestampMs + this.config.alarmBannerHoldMs;
+        }
         this.brakeAlertActiveUntilMs = timestampMs + this.config.brakeBannerHoldMs;
         const event: BrakeLightEvent = {
           trackId: track.id,
           intensityDelta: delta,
           currentIntensity: rawIntensity,
+          isImminentProximity: imminent,
+          rungLabel: labelForRungIndex(track.currentRungIndex),
           timestampMs,
         };
         this.activeBrakeEvent = event;
@@ -424,6 +453,9 @@ export class CorridorClosureTracker {
       track.inCorridor = false;
       track.currentRungIndex = -1;
       track.rungEntryMs = null;
+      track.recentFastCrossCount = 0;
+      track.lastFastCrossMs = -1;
+      track.firstFastCrossRung = -1;
       track.boundaryCrossedUntilMs = -1;
       track.alertHighlightedUntilMs = -1;
       return null;
@@ -435,6 +467,9 @@ export class CorridorClosureTracker {
       track.inCorridor = true;
       track.currentRungIndex = newRung;
       track.rungEntryMs = newRung >= 0 ? timestampMs : null;
+      track.recentFastCrossCount = 0;
+      track.lastFastCrossMs = -1;
+      track.firstFastCrossRung = -1;
       return null;
     }
 
@@ -443,6 +478,16 @@ export class CorridorClosureTracker {
       timestampMs - track.rungEntryMs > this.config.staleRungTimeoutMs
     ) {
       track.rungEntryMs = null;
+      track.recentFastCrossCount = 0;
+      track.lastFastCrossMs = -1;
+      track.firstFastCrossRung = -1;
+    }
+
+    const fastWindowMs = Math.max(1200, this.config.speedThresholdSec * 2200);
+    if (track.lastFastCrossMs >= 0 && timestampMs - track.lastFastCrossMs > fastWindowMs) {
+      track.recentFastCrossCount = 0;
+      track.lastFastCrossMs = -1;
+      track.firstFastCrossRung = -1;
     }
 
     const prevRung = track.currentRungIndex;
@@ -475,27 +520,49 @@ export class CorridorClosureTracker {
             this.lastGlobalAlertMs < 0 ||
             timestampMs - this.lastGlobalAlertMs >= this.config.alertCooldownMs;
 
-          if (perStepSec <= this.config.speedThresholdSec && persistenceMet && cooldownElapsed) {
-            const toRungNumber = newRung + 1;
-            const immediateDanger =
-              toRungNumber >= 4 ||
-              perStepSec <= this.config.speedThresholdSec * 0.6 ||
-              stepsCrossed > 1;
+          if (perStepSec <= this.config.speedThresholdSec && persistenceMet) {
+            if (track.recentFastCrossCount === 0) {
+              track.firstFastCrossRung = prevRung + 1;
+            }
+            track.recentFastCrossCount += stepsCrossed;
+            track.lastFastCrossMs = timestampMs;
 
-            this.lastGlobalAlertMs = timestampMs;
-            this.alarmActiveUntilMs = timestampMs + this.config.alarmBannerHoldMs;
-            track.alertHighlightedUntilMs = timestampMs + this.config.alarmBannerHoldMs;
-            const event: ClosureAlertEvent = {
-              trackId: track.id,
-              fromRung: prevRung + 1,
-              toRung: toRungNumber,
-              crossingTimeSec: perStepSec,
-              thresholdSec: this.config.speedThresholdSec,
-              isImmediateDanger: immediateDanger,
-              timestampMs,
-            };
-            this.activeAlertEvent = event;
-            triggeredAlert = event;
+            const requiredCount = Math.max(1, this.config.requiredFastCrossings);
+            if (track.recentFastCrossCount >= requiredCount && cooldownElapsed) {
+              const nearProximity = isImminentProximity(newRung);
+              const severeSpeed = perStepSec <= this.config.speedThresholdSec * 0.55;
+              const imminent = nearProximity || (severeSpeed && newRung >= 4);
+
+              const severity: AlertSeverity = imminent ? 'IMMINENT' : 'CAUTION';
+              const rungsBroken = track.recentFastCrossCount;
+              const startRung =
+                track.firstFastCrossRung > 0 ? track.firstFastCrossRung : prevRung + 1;
+
+              this.lastGlobalAlertMs = timestampMs;
+              this.alarmActiveUntilMs = timestampMs + this.config.alarmBannerHoldMs;
+              track.alertHighlightedUntilMs = timestampMs + this.config.alarmBannerHoldMs;
+              track.recentFastCrossCount = 0;
+              track.lastFastCrossMs = -1;
+              track.firstFastCrossRung = -1;
+
+              const event: ClosureAlertEvent = {
+                trackId: track.id,
+                fromRung: startRung,
+                toRung: newRung + 1,
+                rungsBroken,
+                crossingTimeSec: perStepSec,
+                thresholdSec: this.config.speedThresholdSec,
+                severity,
+                isImmediateDanger: imminent,
+                timestampMs,
+              };
+              this.activeAlertEvent = event;
+              triggeredAlert = event;
+            }
+          } else if (perStepSec > this.config.speedThresholdSec) {
+            track.recentFastCrossCount = 0;
+            track.lastFastCrossMs = -1;
+            track.firstFastCrossRung = -1;
           }
         }
       }
@@ -505,6 +572,9 @@ export class CorridorClosureTracker {
     } else if (newRung < prevRung) {
       track.currentRungIndex = newRung;
       track.rungEntryMs = null;
+      track.recentFastCrossCount = 0;
+      track.lastFastCrossMs = -1;
+      track.firstFastCrossRung = -1;
     }
 
     return triggeredAlert;

@@ -4,25 +4,33 @@ import kotlin.math.hypot
 import kotlin.math.sqrt
 
 /**
- * 6-rung logarithmically/geometrically spaced scale ladder (~1.6x step ratio)
- * accounting for perspective expansion of vehicles approaching in the lane.
+ * 10-rung logarithmically/geometrically spaced scale ladder (~1.31x step ratio)
+ * spanning 0.06 to 0.68 of the normalized frame diagonal.
+ *
+ * Rungs 1..5 (Farthest..Medium) represent the Far Caution band.
+ * Rungs 6..10 (Near..Closest) represent the Near Imminent-Collision band.
  */
 data class ScaleRung(
     val number: Int,
     val label: String,
-    val minNormalizedDiagonal: Float
+    val minNormalizedDiagonal: Float,
+    val isImminentZone: Boolean
 )
 
 object ScaleLadder {
     private val SQRT_2 = sqrt(2f)
 
     val rungs: List<ScaleRung> = listOf(
-        ScaleRung(number = 1, label = "Farthest", minNormalizedDiagonal = 0.06f),
-        ScaleRung(number = 2, label = "Far", minNormalizedDiagonal = 0.10f),
-        ScaleRung(number = 3, label = "Medium", minNormalizedDiagonal = 0.16f),
-        ScaleRung(number = 4, label = "Near", minNormalizedDiagonal = 0.26f),
-        ScaleRung(number = 5, label = "Very Near", minNormalizedDiagonal = 0.42f),
-        ScaleRung(number = 6, label = "Closest", minNormalizedDiagonal = 0.68f)
+        ScaleRung(number = 1, label = "Farthest", minNormalizedDiagonal = 0.060f, isImminentZone = false),
+        ScaleRung(number = 2, label = "Far", minNormalizedDiagonal = 0.079f, isImminentZone = false),
+        ScaleRung(number = 3, label = "Far+", minNormalizedDiagonal = 0.103f, isImminentZone = false),
+        ScaleRung(number = 4, label = "Med-Far", minNormalizedDiagonal = 0.135f, isImminentZone = false),
+        ScaleRung(number = 5, label = "Medium", minNormalizedDiagonal = 0.177f, isImminentZone = false),
+        ScaleRung(number = 6, label = "Near", minNormalizedDiagonal = 0.232f, isImminentZone = true),
+        ScaleRung(number = 7, label = "Near+", minNormalizedDiagonal = 0.304f, isImminentZone = true),
+        ScaleRung(number = 8, label = "Very Near", minNormalizedDiagonal = 0.398f, isImminentZone = true),
+        ScaleRung(number = 9, label = "Critical", minNormalizedDiagonal = 0.521f, isImminentZone = true),
+        ScaleRung(number = 10, label = "Closest", minNormalizedDiagonal = 0.680f, isImminentZone = true)
     )
 
     /**
@@ -34,7 +42,7 @@ object ScaleLadder {
     }
 
     /**
-     * Returns the zero-based rung index (-1 if smaller than Rung 1 "Farthest", 0..5 for Rungs 1..6).
+     * Returns the zero-based rung index (-1 if smaller than Rung 1 "Farthest", 0..9 for Rungs 1..10).
      */
     fun rungIndexForSize(smoothedDiagonal: Float): Int {
         var matchedIndex = -1
@@ -46,6 +54,10 @@ object ScaleLadder {
             }
         }
         return matchedIndex
+    }
+
+    fun isImminentProximity(rungIndex: Int): Boolean {
+        return rungIndex in rungs.indices && rungs[rungIndex].isImminentZone
     }
 
     fun labelForIndex(index: Int): String {
