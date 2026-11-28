@@ -61,9 +61,10 @@ class CorridorClosureTrackerTest {
         val tracker = CorridorClosureTracker(
             ClosureTrackerConfig(corridorHalfWidth = 0.16f, speedThresholdSec = 0.80f, emaAlpha = 1.0f)
         )
-        // Vehicle at x = 0.82 is outside [0.34, 0.66]
+        // Vehicle at x = 0.82 is outside [0.34, 0.66]; climbs cleanly across rungs
         tracker.processFrame(listOf(detectionAt(0.82f, 0.11f)), 0L)
-        val s2 = tracker.processFrame(listOf(detectionAt(0.82f, 0.32f)), 200_000_000L)
+        tracker.processFrame(listOf(detectionAt(0.82f, 0.15f)), 100_000_000L)
+        val s2 = tracker.processFrame(listOf(detectionAt(0.82f, 0.21f)), 200_000_000L)
 
         assertEquals(1, s2.tracks.size)
         assertFalse(s2.tracks[0].inCorridor)
@@ -222,8 +223,9 @@ class CorridorClosureTrackerTest {
         val a2 = tracker.processFrame(listOf(detectionAt(0.50f, 0.690f)), 700_000_000L)
         assertNull(a2.newlyTriggeredAlert)
 
-        // Shrink back to R2 at t = 0.85s -> timer cleared
-        val shrunk = tracker.processFrame(listOf(detectionAt(0.50f, 0.085f)), 850_000_000L)
+        // Shrink back to R8 (0.500 -> IoU ~0.53 with 0.690 so track stays continuously associated) -> timer cleared
+        val shrunk = tracker.processFrame(listOf(detectionAt(0.50f, 0.500f)), 850_000_000L)
+        assertEquals(1, shrunk.tracks.size)
         assertNull(shrunk.tracks[0].activeRungElapsedSec)
     }
 
