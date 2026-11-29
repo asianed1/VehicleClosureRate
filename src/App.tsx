@@ -153,17 +153,17 @@ export default function App() {
 
             <div className="rounded-xl border border-slate-800 bg-[#0D111A] p-5">
               <div className="text-xs font-medium text-emerald-400">03 · Visual &amp; Audio Alert</div>
-              <h3 className="mt-1.5 text-base font-semibold text-slate-100">Tiered FCW &amp; Brake Alerts</h3>
+              <h3 className="mt-1.5 text-base font-semibold text-slate-100">Tiered FCW &amp; Day/Night Brakes</h3>
               <p className="mt-2 text-xs leading-relaxed text-slate-400">
-                Pairs a soft-clipped 2.4–3.1 kHz LoudnessEnhancer AudioTrack siren (escalating to max SPL on Near-zone closure or close brake lights) with 2 fast C6 beeps on far braking, Vibrator haptics, thick 4–5.5dp boxes, and concentric ladder rings.
+                Pairs a soft-clipped 2.4–3.1 kHz LoudnessEnhancer AudioTrack siren with 2 fast C6 beeps when brake lights illuminate (day or night), Vibrator haptics, ultra-thick 12–16.5dp boxes, and concentric ladder rings.
               </p>
             </div>
 
             <div className="rounded-xl border border-slate-800 bg-[#0D111A] p-5">
               <div className="text-xs font-medium text-emerald-400">04 · Jetpack Compose HUD</div>
-              <h3 className="mt-1.5 text-base font-semibold text-slate-100">Field Calibration UI</h3>
+              <h3 className="mt-1.5 text-base font-semibold text-slate-100">Horizontal Windshield UI</h3>
               <p className="mt-2 text-xs leading-relaxed text-slate-400">
-                Handles runtime CAMERA permissions, FLAG_KEEP_SCREEN_ON while monitoring, threshold and corridor-width sliders, Capture Fastest Pass calibration, Mute, Pause/Resume, and Test Alarm.
+                Locked to sensorLandscape for horizontal dash mounts with FLAG_KEEP_SCREEN_ON, collapsible calibration sliders, Capture Fastest Pass, Mute, Pause/Resume, and Test Alarm.
               </p>
             </div>
           </div>

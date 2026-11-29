@@ -9,12 +9,11 @@ import kotlin.math.max
 import kotlin.math.min
 
 /**
- * Lightweight, strictly in-memory night taillight detector and fusion engine.
+ * Lightweight, strictly in-memory taillight & daytime/nighttime brake-light analyzer and fusion engine.
  *
- * When ambient scene luminance drops (or Night Boost is forced on), scans a downsampled
- * grid of the live RGBA_8888 Bitmap for paired horizontal red-corona light blobs, converts
- * each pair into a car-proportioned bounding box for the 6-rung scale ladder, and measures
- * lower-rear taillight intensity for early brake-light detection.
+ * Measures red brake-lamp & high-mount 3rd brake-light intensity inside every MediaPipe vehicle
+ * box in both daylight and darkness. When ambient scene luminance drops (or Night Boost is forced on),
+ * also scans for paired horizontal red-halo light blobs to track vehicles when silhouettes fade.
  */
 class NightTaillightDetector {
 
@@ -72,14 +71,10 @@ class NightTaillightDetector {
             NightMode.AUTO -> avgLuma < 0.28f
         }
 
-        // Enrich MediaPipe boxes with measured taillight intensity when low-light is active
+        // Always enrich MediaPipe vehicle boxes with rear brake-light intensity (day & night)
         val enrichedMediaPipe = mediaPipeDetections.map { det ->
-            if (!nightActive) {
-                det
-            } else {
-                val measured = measureTaillightIntensityInBox(det.boundingBox)
-                det.copy(taillightIntensity = measured)
-            }
+            val measured = measureTaillightIntensityInBox(det.boundingBox)
+            det.copy(taillightIntensity = measured)
         }
 
         if (!nightActive) {
@@ -152,8 +147,8 @@ class NightTaillightDetector {
                 lumaSum += luma
 
                 val redChroma = ((r - g).coerceAtLeast(0) + (r - b).coerceAtLeast(0)) / 510f
-                val isRedLight = (r >= 155 && (r - g) >= 38 && (r - b) >= 48)
-                val isHotCore = (r >= 225 && g >= 165 && (r - b) >= 35)
+                val isRedLight = (r >= 135 && (r - g) >= 36 && (r - b) >= 44)
+                val isHotCore = (r >= 225 && g >= 150 && (r - g) >= 22 && (r - b) >= 40)
 
                 // Restrict taillight search to road band (avoid high streetlights/signs)
                 val normY = gy.toFloat() / gridH
@@ -161,10 +156,10 @@ class NightTaillightDetector {
 
                 if (inRoadBand && (isRedLight || isHotCore)) {
                     mask[idx] = true
-                    intensityGrid[idx] = ((r / 255f) * 0.6f + redChroma * 0.4f).coerceIn(0f, 1f)
+                    intensityGrid[idx] = ((r / 255f) * 0.55f + redChroma * 0.45f).coerceIn(0f, 1f)
                 } else {
                     mask[idx] = false
-                    intensityGrid[idx] = ((r / 255f) * 0.45f + redChroma * 0.55f).coerceIn(0f, 1f)
+                    intensityGrid[idx] = ((r / 255f) * 0.40f + redChroma * 0.60f).coerceIn(0f, 1f)
                 }
             }
         }
@@ -172,10 +167,10 @@ class NightTaillightDetector {
     }
 
     private fun measureTaillightIntensityInBox(box: NormRect): Float {
-        // Scan lower-middle rear taillight band of the car box (50%..88% height)
+        // Scan rear brake-lamp & high-mount 3rd brake-light (CHMSL) band (32%..88% height)
         val x0 = (box.left * gridW).toInt().coerceIn(0, gridW - 1)
         val x1 = (box.right * gridW).toInt().coerceIn(x0, gridW - 1)
-        val y0 = ((box.top + box.height() * 0.48f) * gridH).toInt().coerceIn(0, gridH - 1)
+        val y0 = ((box.top + box.height() * 0.32f) * gridH).toInt().coerceIn(0, gridH - 1)
         val y1 = ((box.top + box.height() * 0.88f) * gridH).toInt().coerceIn(y0, gridH - 1)
 
         var peakSum = 0f
@@ -194,7 +189,7 @@ class NightTaillightDetector {
         }
         if (total == 0 || hotCount == 0) return 0f
         val meanHot = peakSum / hotCount
-        val bloomCoverage = (hotCount.toFloat() / total.toFloat()).coerceIn(0f, 0.35f) / 0.35f
+        val bloomCoverage = (hotCount.toFloat() / total.toFloat()).coerceIn(0f, 0.22f) / 0.22f
         return (meanHot * 0.65f + bloomCoverage * 0.35f).coerceIn(0f, 1f)
     }
 

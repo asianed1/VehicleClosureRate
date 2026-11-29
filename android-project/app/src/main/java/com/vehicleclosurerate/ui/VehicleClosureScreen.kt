@@ -30,6 +30,7 @@ import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -108,6 +109,7 @@ fun VehicleClosureScreen() {
     var corridorHalfWidth by remember { mutableFloatStateOf(0.16f) }
     var isCapturingPass by remember { mutableStateOf(false) }
     var testAlarmActive by remember { mutableStateOf(false) }
+    var showTuneControls by remember { mutableStateOf(false) }
     var nightMode by remember { mutableStateOf(NightTaillightDetector.NightMode.AUTO) }
     var isNightActive by remember { mutableStateOf(false) }
     var detectorError by remember { mutableStateOf<String?>(null) }
@@ -131,8 +133,8 @@ fun VehicleClosureScreen() {
             )
         )
     }
-    var frameWidth by remember { mutableIntStateOf(720) }
-    var frameHeight by remember { mutableIntStateOf(1280) }
+    var frameWidth by remember { mutableIntStateOf(1280) }
+    var frameHeight by remember { mutableIntStateOf(720) }
 
     val tracker = remember { CorridorClosureTracker() }
     val alertManager = remember { ClosureAlertManager(context) }
@@ -490,91 +492,126 @@ fun VehicleClosureScreen() {
             }
         }
 
-        // Bottom Accessible Calibration & Control Panel
+        // Bottom Landscape-Friendly Calibration & Control Dock
         Column(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
                 .navigationBarsPadding()
-                .padding(12.dp)
-                .background(Color(0xD90B1018), RoundedCornerShape(16.dp))
-                .border(1.dp, Color(0x3394A3B8), RoundedCornerShape(16.dp))
-                .padding(horizontal = 14.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+                .padding(horizontal = 14.dp, vertical = 10.dp)
+                .background(Color(0xD90B1018), RoundedCornerShape(14.dp))
+                .border(1.dp, Color(0x3394A3B8), RoundedCornerShape(14.dp))
+                .padding(horizontal = 14.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            // Threshold Slider
+            if (showTuneControls) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Min Rung Crossing Time",
+                                color = Color.White,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                text = String.format(Locale.US, "%.2f s", speedThresholdSec),
+                                color = Color(0xFF22C55E),
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold,
+                                fontFamily = FontFamily.Monospace
+                            )
+                        }
+                        Slider(
+                            value = speedThresholdSec,
+                            onValueChange = { speedThresholdSec = it },
+                            valueRange = 0.10f..1.50f,
+                            colors = SliderDefaults.colors(
+                                thumbColor = Color(0xFF22C55E),
+                                activeTrackColor = Color(0xFF22C55E)
+                            )
+                        )
+                    }
+
+                    Column(modifier = Modifier.weight(1f)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Center Corridor Width",
+                                color = Color.White,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                text = String.format(Locale.US, "±%.0f%%", corridorHalfWidth * 100f),
+                                color = Color(0xFFCBD5E1),
+                                fontSize = 13.sp,
+                                fontFamily = FontFamily.Monospace
+                            )
+                        }
+                        Slider(
+                            value = corridorHalfWidth,
+                            onValueChange = { corridorHalfWidth = it },
+                            valueRange = 0.06f..0.32f,
+                            colors = SliderDefaults.colors(
+                                thumbColor = Color(0xFFE2E8F0),
+                                activeTrackColor = Color(0xFF94A3B8)
+                            )
+                        )
+                    }
+                }
+            }
+
+            // Compact Horizontal Action Strip
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    text = "Min Rung Crossing Time",
-                    color = Color.White,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.SemiBold
-                )
-                Text(
-                    text = String.format(Locale.US, "%.2f s", speedThresholdSec),
-                    color = Color(0xFF22C55E),
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.Bold,
-                    fontFamily = FontFamily.Monospace
-                )
-            }
-            Slider(
-                value = speedThresholdSec,
-                onValueChange = { speedThresholdSec = it },
-                valueRange = 0.10f..1.50f,
-                colors = SliderDefaults.colors(
-                    thumbColor = Color(0xFF22C55E),
-                    activeTrackColor = Color(0xFF22C55E)
-                )
-            )
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Text("Faster / Less Sensitive", color = Color(0xFF94A3B8), fontSize = 11.sp)
-                Text("Slower / More Sensitive", color = Color(0xFF94A3B8), fontSize = 11.sp)
-            }
+                if (!showTuneControls) {
+                    Text(
+                        text = String.format(
+                            Locale.US,
+                            "Threshold %.2fs  ·  Corridor ±%.0f%%",
+                            speedThresholdSec,
+                            corridorHalfWidth * 100f
+                        ),
+                        color = Color(0xFFCBD5E1),
+                        fontSize = 12.sp,
+                        fontFamily = FontFamily.Monospace
+                    )
+                    Spacer(modifier = Modifier.weight(1f))
+                } else {
+                    Spacer(modifier = Modifier.weight(1f))
+                }
 
-            Spacer(modifier = Modifier.height(2.dp))
+                OutlinedButton(
+                    onClick = { showTuneControls = !showTuneControls }
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Tune,
+                        contentDescription = null,
+                        tint = if (showTuneControls) Color(0xFF22C55E) else Color(0xFFCBD5E1)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = if (showTuneControls) "Hide Sliders" else "Calibrate",
+                        color = Color.White,
+                        fontSize = 12.sp
+                    )
+                }
 
-            // Center Corridor Width Slider
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = "Center Corridor Width",
-                    color = Color.White,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.SemiBold
-                )
-                Text(
-                    text = String.format(Locale.US, "±%.0f%%", corridorHalfWidth * 100f),
-                    color = Color(0xFFCBD5E1),
-                    fontSize = 13.sp,
-                    fontFamily = FontFamily.Monospace
-                )
-            }
-            Slider(
-                value = corridorHalfWidth,
-                onValueChange = { corridorHalfWidth = it },
-                valueRange = 0.06f..0.32f,
-                colors = SliderDefaults.colors(
-                    thumbColor = Color(0xFFE2E8F0),
-                    activeTrackColor = Color(0xFF94A3B8)
-                )
-            )
-
-            // Action Buttons: Capture Fastest Pass + Test Alarm
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
                 Button(
                     onClick = {
                         if (!isCapturingPass) {
@@ -588,7 +625,6 @@ fun VehicleClosureScreen() {
                             }
                         }
                     },
-                    modifier = Modifier.weight(1f),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = if (isCapturingPass) Color(0xFFF59E0B) else Color(0xFF1E293B)
                     )

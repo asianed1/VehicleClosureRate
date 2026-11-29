@@ -26,13 +26,13 @@ import com.vehicleclosurerate.tracking.TrackedVehicle
 import kotlin.math.max
 
 /**
- * Renders the live ADAS overlay directly atop CameraX PreviewView:
- * - Density-scaled thick strokes (4.dp normal/crossing, 5.5.dp alarm) clearly visible on high-DPI phones
- * - Subtle concentric 10-rung logarithmic scale ladder frames inside the active corridor
- * - Vertical corridor boundary guides
+ * Renders the live ADAS overlay directly atop horizontal CameraX PreviewView:
+ * - High-contrast 3x-thick strokes (12.dp normal, 14.dp crossing, 16.5.dp alarm)
+ * - Concentric 10-rung logarithmic scale ladder frames inside the active corridor
+ * - Thick vertical corridor boundary guides (7.5.dp)
  * - Detected car bounding boxes (green normal, red on rung crossing or alarm, muted gray off-corridor)
  * - Track ID + current scale rung label near each box
- * - Pulsing thick red screen perimeter border during active alarms
+ * - Pulsing thick red screen perimeter border (14.dp) during active alarms
  */
 @Composable
 fun HudOverlayCanvas(
@@ -84,20 +84,21 @@ fun HudOverlayCanvas(
         fun mapX(normX: Float): Float = offsetX + normX * scaledW
         fun mapY(normY: Float): Float = offsetY + normY * scaledH
 
-        val boxStrokeNormal = 4.dp.toPx()
-        val boxStrokeAlarm = 5.5.dp.toPx()
-        val corridorStroke = 2.5.dp.toPx()
-        val ladderStroke = 2.2.dp.toPx()
-        val ladderActiveStroke = 3.5.dp.toPx()
+        val boxStrokeNormal = 12.dp.toPx()
+        val boxStrokeCrossing = 14.dp.toPx()
+        val boxStrokeAlarm = 16.5.dp.toPx()
+        val corridorStroke = 7.5.dp.toPx()
+        val ladderStroke = 6.5.dp.toPx()
+        val ladderActiveStroke = 10.5.dp.toPx()
 
-        // 1. Subtle vertical center-corridor boundary guides
+        // 1. High-visibility vertical center-corridor boundary guides
         val leftGuideX = mapX((0.5f - corridorHalfWidth).coerceIn(0f, 1f))
         val rightGuideX = mapX((0.5f + corridorHalfWidth).coerceIn(0f, 1f))
         val centerX = mapX(0.5f)
         val centerY = mapY(0.50f)
 
-        val dashEffect = PathEffect.dashPathEffect(floatArrayOf(22f, 16f), 0f)
-        val guideColor = if (isAlarmActive) Color(0xCCEF4444) else Color(0x99E2E8F0)
+        val dashEffect = PathEffect.dashPathEffect(floatArrayOf(36f, 24f), 0f)
+        val guideColor = if (isAlarmActive) Color(0xE6EF4444) else Color(0xBBE2E8F0)
 
         drawLine(
             color = guideColor,
@@ -161,7 +162,7 @@ fun HudOverlayCanvas(
 
             val strokeWidth = when (track.boxState) {
                 TrackBoxState.ALARM -> boxStrokeAlarm
-                TrackBoxState.BOUNDARY_CROSSING -> boxStrokeNormal * 1.15f
+                TrackBoxState.BOUNDARY_CROSSING -> boxStrokeCrossing
                 TrackBoxState.NORMAL -> boxStrokeNormal
                 TrackBoxState.OFF_CORRIDOR -> corridorStroke
             }
@@ -194,7 +195,7 @@ fun HudOverlayCanvas(
             val textWidth = labelTextPaint.measureText(labelText)
             val padX = 14f
             val pillH = 44f
-            val labelTop = (top - pillH - 8f).coerceAtLeast(8f)
+            val labelTop = (top - pillH - strokeWidth * 0.5f - 6f).coerceAtLeast(8f)
 
             drawContext.canvas.nativeCanvas.apply {
                 drawRoundRect(
@@ -215,9 +216,9 @@ fun HudOverlayCanvas(
             }
         }
 
-        // 4. Flashing red border around screen when fast-closure alarm is active
+        // 4. Flashing thick red border around screen when fast-closure alarm is active
         if (isAlarmActive) {
-            val borderStroke = 7.dp.toPx()
+            val borderStroke = 14.dp.toPx()
             drawRect(
                 color = Color(0xFFEF4444).copy(alpha = pulseAlpha),
                 topLeft = Offset(borderStroke * 0.5f, borderStroke * 0.5f),

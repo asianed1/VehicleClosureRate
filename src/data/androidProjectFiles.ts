@@ -62,7 +62,7 @@ export const ANDROID_PROJECT_FILES: AndroidSourceFile[] = [
     path: 'vision/NightTaillightDetector.kt',
     zipPath: 'VehicleClosureRate/app/src/main/java/com/vehicleclosurerate/vision/NightTaillightDetector.kt',
     layer: 'Vision',
-    summary: 'Auto night red-halo taillight pair detector, MediaPipe fusion, and rear brake-light intensity analyzer.',
+    summary: 'Daytime + nighttime rear brake-light & CHMSL analyzer, plus dark-scene red-halo pair fusion.',
     content: nightTaillightDetectorKt,
   },
   {
@@ -86,7 +86,7 @@ export const ANDROID_PROJECT_FILES: AndroidSourceFile[] = [
     path: 'ui/HudOverlayCanvas.kt',
     zipPath: 'VehicleClosureRate/app/src/main/java/com/vehicleclosurerate/ui/HudOverlayCanvas.kt',
     layer: 'Compose UI',
-    summary: 'Compose Canvas drawing corridor guides, concentric 10-rung ladder frames, thick 4–5.5dp green/red boxes, and pulsing red border.',
+    summary: 'Compose Canvas drawing thick corridor guides, concentric 10-rung ladder frames, 3x-thick 12–16.5dp boxes, and 14dp pulsing border.',
     content: hudOverlayCanvasKt,
   },
   {
@@ -94,7 +94,7 @@ export const ANDROID_PROJECT_FILES: AndroidSourceFile[] = [
     path: 'ui/VehicleClosureScreen.kt',
     zipPath: 'VehicleClosureRate/app/src/main/java/com/vehicleclosurerate/ui/VehicleClosureScreen.kt',
     layer: 'Compose UI',
-    summary: 'Full-screen CameraX HUD, permission flow, FLAG_KEEP_SCREEN_ON, speed & corridor sliders, and Capture Fastest Pass.',
+    summary: 'Horizontal sensorLandscape CameraX HUD, permission flow, FLAG_KEEP_SCREEN_ON, collapsible sliders, and Capture Fastest Pass.',
     content: vehicleClosureScreenKt,
   },
   {
@@ -118,7 +118,7 @@ export const ANDROID_PROJECT_FILES: AndroidSourceFile[] = [
     path: 'app/src/main/AndroidManifest.xml',
     zipPath: 'VehicleClosureRate/app/src/main/AndroidManifest.xml',
     layer: 'Gradle & Config',
-    summary: 'Requests CAMERA and VIBRATE permissions only — zero storage permissions.',
+    summary: 'Locks MainActivity to sensorLandscape and requests CAMERA and VIBRATE permissions only — zero storage permissions.',
     content: androidManifestXml,
   },
   {

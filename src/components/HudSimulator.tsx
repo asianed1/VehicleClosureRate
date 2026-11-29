@@ -39,8 +39,8 @@ interface SimCarState {
 const SCENARIOS: Array<{ id: ScenarioId; label: string; description: string }> = [
   {
     id: 'sudden-brake',
-    label: 'Sudden Brake',
-    description: 'Lead vehicle decelerates hard inside the forward corridor, climbing rungs rapidly.',
+    label: 'Sudden Brake (Day)',
+    description: 'Daytime lead vehicle illuminates brake lights & CHMSL first (Caution · 2 Beeps), then decelerates into Near Imminent Danger.',
   },
   {
     id: 'night-taillights',
@@ -579,9 +579,9 @@ export const HudSimulator: React.FC = () => {
 
       {/* Asymmetric Split Console: Main HUD Viewport (Left/Center) + Calibration Panel (Right) */}
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-12 lg:items-stretch">
-        {/* Main CameraX HUD Canvas Stage */}
+        {/* Main CameraX HUD Canvas Stage (16:9 Horizontal Orientation) */}
         <div className="lg:col-span-8 flex flex-col">
-          <div className="relative aspect-[16/10] w-full overflow-hidden rounded-xl border border-slate-800 bg-[#05080D]">
+          <div className="relative aspect-[16/9] w-full overflow-hidden rounded-xl border border-slate-800 bg-[#05080D]">
             <canvas
               ref={canvasRef}
               onPointerDown={(e) => {
@@ -607,7 +607,7 @@ export const HudSimulator: React.FC = () => {
             {/* Flashing Perimeter Border during active alarm */}
             {isAlarmShowing && (
               <div
-                className={`animate-alarm-border pointer-events-none absolute inset-0 rounded-xl border-[7px] ${
+                className={`animate-alarm-border pointer-events-none absolute inset-0 rounded-xl border-[12px] ${
                   isCautionOnly ? 'border-amber-400' : 'border-red-500'
                 }`}
               />
@@ -919,18 +919,18 @@ export const HudSimulator: React.FC = () => {
 
             {/* Box Stroke Legend (Text + Color) */}
             <div className="space-y-1.5 border-t border-slate-800/80 pt-4 text-xs text-slate-300">
-              <div className="font-medium text-slate-200">Overlay Signal Key (4–5.5px Thick Stroke)</div>
+              <div className="font-medium text-slate-200">Overlay Signal Key (3× Thick Stroke · 12–16.5px)</div>
               <div className="flex items-center justify-between text-slate-400">
                 <span>Normal In-Corridor Track</span>
-                <span className="font-mono text-emerald-400">Green 4px</span>
+                <span className="font-mono text-emerald-400">Green 12px</span>
               </div>
               <div className="flex items-center justify-between text-slate-400">
                 <span>Rung Broken / 2+ Fast Closure</span>
-                <span className="font-mono text-red-400">Red 4.6–5.5px</span>
+                <span className="font-mono text-red-400">Red 14–16.5px</span>
               </div>
               <div className="flex items-center justify-between text-slate-400">
-                <span>Near (R6–10) vs Far (R1–5)</span>
-                <span className="font-mono text-amber-400">Imminent / Caution</span>
+                <span>Brake Lights (Day &amp; Night)</span>
+                <span className="font-mono text-amber-400">Far Caution / Near Siren</span>
               </div>
               <div className="flex items-center justify-between text-slate-400">
                 <span>Outside Center Corridor</span>
@@ -1097,11 +1097,11 @@ function drawHudOverlay(
   ctx.fillRect(0, 0, leftGuideX, h);
   ctx.fillRect(rightGuideX, 0, w - rightGuideX, h);
 
-  // Thickened vertical corridor guides
+  // High-visibility 3x thickened vertical corridor guides
   ctx.save();
-  ctx.strokeStyle = isAlarmActive ? 'rgba(239, 68, 68, 0.85)' : 'rgba(226, 232, 240, 0.58)';
-  ctx.lineWidth = 2.5;
-  ctx.setLineDash([12, 8]);
+  ctx.strokeStyle = isAlarmActive ? 'rgba(239, 68, 68, 0.90)' : 'rgba(226, 232, 240, 0.68)';
+  ctx.lineWidth = 7.5;
+  ctx.setLineDash([22, 16]);
   ctx.beginPath();
   ctx.moveTo(leftGuideX, 0);
   ctx.lineTo(leftGuideX, h);
@@ -1109,7 +1109,7 @@ function drawHudOverlay(
   ctx.lineTo(rightGuideX, h);
   ctx.stroke();
 
-  // Concentric 10-rung logarithmic reference ladder centered in the corridor
+  // Concentric 10-rung logarithmic reference ladder centered in the corridor (3x thick)
   ctx.setLineDash([]);
   const frameDiag = Math.hypot(w, h);
   const isBreakingOrAlarm =
@@ -1129,20 +1129,20 @@ function drawHudOverlay(
     if (isCurrentRung && isBreakingOrAlarm) {
       ctx.strokeStyle = 'rgba(239, 68, 68, 0.92)';
     } else if (isCurrentRung) {
-      ctx.strokeStyle = 'rgba(34, 197, 94, 0.78)';
+      ctx.strokeStyle = 'rgba(34, 197, 94, 0.85)';
     } else if (rung.isImminentZone && isAlarmActive) {
-      ctx.strokeStyle = 'rgba(239, 68, 68, 0.34)';
+      ctx.strokeStyle = 'rgba(239, 68, 68, 0.38)';
     } else if (rung.isImminentZone) {
-      ctx.strokeStyle = 'rgba(245, 158, 11, 0.22)';
+      ctx.strokeStyle = 'rgba(245, 158, 11, 0.28)';
     } else {
-      ctx.strokeStyle = 'rgba(34, 197, 94, 0.22)';
+      ctx.strokeStyle = 'rgba(34, 197, 94, 0.28)';
     }
-    ctx.lineWidth = isCurrentRung ? 3.5 : 2;
+    ctx.lineWidth = isCurrentRung ? 10.5 : 6;
     ctx.strokeRect(rLeft, rTop, rW, rH);
   }
   ctx.restore();
 
-  // Thick high-visibility bounding boxes
+  // High-visibility 3x thick bounding boxes
   ctx.font = '600 12px "JetBrains Mono", monospace';
   for (const track of tracks) {
     const x = track.boundingBox.left * w;
@@ -1153,21 +1153,21 @@ function drawHudOverlay(
     let strokeColor = '#22C55E';
     let labelBg = 'rgba(21, 128, 61, 0.88)';
     let labelTextColor = '#FFFFFF';
-    let strokeWidth = 4;
+    let strokeWidth = 12;
 
     if (track.boxState === 'OFF_CORRIDOR') {
-      strokeColor = 'rgba(148, 163, 184, 0.5)';
-      labelBg = 'rgba(15, 23, 42, 0.62)';
-      labelTextColor = 'rgba(203, 213, 225, 0.78)';
-      strokeWidth = 2.5;
+      strokeColor = 'rgba(148, 163, 184, 0.55)';
+      labelBg = 'rgba(15, 23, 42, 0.68)';
+      labelTextColor = 'rgba(203, 213, 225, 0.82)';
+      strokeWidth = 7.5;
     } else if (track.boxState === 'ALARM') {
       strokeColor = '#EF4444';
       labelBg = 'rgba(185, 28, 28, 0.94)';
-      strokeWidth = 5.5;
+      strokeWidth = 16.5;
     } else if (track.boxState === 'BOUNDARY_CROSSING') {
       strokeColor = '#EF4444';
       labelBg = 'rgba(185, 28, 28, 0.92)';
-      strokeWidth = 4.6;
+      strokeWidth = 14;
     }
 
     ctx.lineWidth = strokeWidth;
@@ -1181,7 +1181,7 @@ function drawHudOverlay(
     const textW = ctx.measureText(text).width;
     const tagW = textW + 14;
     const tagH = 22;
-    const tagY = Math.max(6, y - tagH - 4);
+    const tagY = Math.max(6, y - tagH - strokeWidth * 0.5 - 4);
 
     ctx.fillStyle = labelBg;
     ctx.beginPath();
